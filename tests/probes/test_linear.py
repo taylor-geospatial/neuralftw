@@ -5,9 +5,11 @@ import warnings
 
 import numpy as np
 import pytest
+import torch
 from sklearn.linear_model import Ridge
 from sklearn.metrics import accuracy_score, r2_score
 
+import neuralftw.probes.linear as linear_mod
 from neuralftw.probes.linear import (
     RIDGE_ALPHAS,
     chunked_penalty_weights,
@@ -267,6 +269,64 @@ class TestLinearProbeScore:
         assert isinstance(s_ch, np.ndarray)
         assert s_ch.shape == (2,)
         assert isinstance(s_ch_c, float)
+
+    def test_dual_alpha_path_matches_sklearn_across_alpha_batches(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        x, y_reg, y_cls = _make_regression_data(seed=17, n=40, d=96)
+        n_tr = 30
+        alphas = (0.1, 1.0, 10.0, 100.0, 1000.0)
+        scale = chunked_penalty_weights(96, gamma=4.0, boundaries=(16, 32)) ** -0.5
+        x32 = x.astype(np.float32)
+        y_multi = np.stack([y_reg, -0.5 * y_reg + 10.0], axis=1).astype(np.float32)
+        onehot = np.eye(3, dtype=np.float32)[y_cls]
+
+        x64 = x32.astype(np.float64)
+        ref_r = np.empty((2, len(alphas), 2), dtype=np.float64)
+        ref_c = np.empty((2, len(alphas), 1), dtype=np.float64)
+        for pi, sc in enumerate((1.0, scale)):
+            x_tr, x_te = x64[:n_tr] * sc, x64[n_tr:] * sc
+            for ai, alpha in enumerate(alphas):
+                ridge = Ridge(alpha=alpha, fit_intercept=True)
+                pred_r = ridge.fit(x_tr, y_multi[:n_tr]).predict(x_te)
+                ref_r[pi, ai] = r2_score(
+                    y_multi[n_tr:], pred_r, multioutput='raw_values'
+                )
+                pred_c = ridge.fit(x_tr, onehot[:n_tr]).predict(x_te).argmax(axis=1)
+                ref_c[pi, ai, 0] = accuracy_score(y_cls[n_tr:], pred_c)
+
+        feats = torch.as_tensor(x32)
+        tr, te = torch.arange(n_tr), torch.arange(n_tr, len(x))
+        scales = [None, torch.as_tensor(scale, dtype=torch.float64)]
+        class_idx = torch.as_tensor(y_cls, dtype=torch.long)
+        # Default budget sweeps every alpha in one GEMM; 120 elements forces ragged
+        # batches of 2 (regression) and 1 (classification); 0 clamps to 1 per batch.
+        for elems in (linear_mod._ALPHA_BATCH_ELEMS, 120, 0):
+            monkeypatch.setattr(linear_mod, '_ALPHA_BATCH_ELEMS', elems)
+            got_r = linear_mod._eval_profiles_alpha_path(
+                feats,
+                torch.as_tensor(y_multi),
+                None,
+                tr,
+                te,
+                alphas,
+                scales,
+                'regression',
+                False,
+            )
+            got_c = linear_mod._eval_profiles_alpha_path(
+                feats,
+                torch.as_tensor(onehot),
+                class_idx,
+                tr,
+                te,
+                alphas,
+                scales,
+                'classification',
+                False,
+            )
+            np.testing.assert_allclose(got_r, ref_r, rtol=0, atol=1e-8)
+            np.testing.assert_allclose(got_c, ref_c, rtol=0, atol=1e-6)
 
     def test_multi_target_regression_penalty_weights_and_oof(self) -> None:
         x, y_reg, y_cls = _make_regression_data()
