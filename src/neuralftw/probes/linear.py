@@ -434,11 +434,13 @@ def _eval_profiles_alpha_path(
         else None
     )
     c_te = class_idx[test_idx] if class_idx is not None else None
-    step = max(1, min(n_alphas, _ALPHA_BATCH_ELEMS // max(1, n_te * t_cols)))
+    # Spectrum size: D on the primal path, N_tr on the dual path. The batched
+    # ``weights`` (rank, T * n_b) can outgrow ``pred`` (n_te, T, n_b), so budget both.
+    rank = int(xc.shape[1] if primal_gram is not None else xc.shape[0])
+    step = max(1, min(n_alphas, _ALPHA_BATCH_ELEMS // max(1, max(n_te, rank) * t_cols)))
 
     for pi, scale in enumerate(scales):
         evals, proj, xte_v = _spectral_factors(xc, yc, xte_c, scale, primal_gram)
-        rank = int(evals.shape[0])
         for a0 in range(0, n_alphas, step):
             a1 = min(a0 + step, n_alphas)
             n_b = a1 - a0
