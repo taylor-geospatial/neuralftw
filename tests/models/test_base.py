@@ -166,6 +166,36 @@ class TestLocationEncoder:
         with pytest.raises(ValueError, match='month must be a 1D array'):
             enc.encode(np.zeros(2), np.zeros(2), month=np.zeros(3))
 
+    def test_encode_single_batch_owns_compact_output(self) -> None:
+        class _SliceViewEncoder(LocationEncoder):
+            embed_dim = 2
+
+            def __init__(self) -> None:
+                super().__init__(device='cpu', batch_size=8)
+                self.register_buffer('table', torch.arange(32.0).reshape(8, 4))
+
+            def forward(
+                self,
+                coords: Tensor,
+                year: Tensor | None = None,
+                month: Tensor | None = None,
+            ) -> Tensor:
+                table = cast(Tensor, self.table)
+                return table[: coords.shape[0], : self.embed_dim]
+
+        enc = _SliceViewEncoder()
+        table = cast(Tensor, enc.table)
+        expected = table.clone()
+        for n in (3, 8):
+            out = enc.encode(np.zeros(n), np.zeros(n))
+            assert out.shape == (n, 2)
+            assert out.flags.owndata
+            assert out.flags.c_contiguous
+            assert not np.shares_memory(out, table.numpy())
+            np.testing.assert_array_equal(out, expected[:n, :2].numpy())
+            out *= 0.0
+            assert torch.equal(table, expected)
+
     def test_custom_encode_override(self) -> None:
         class _ArrayOnlyEncoder(LocationEncoder):
             embed_dim = 2
