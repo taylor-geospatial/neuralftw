@@ -111,10 +111,19 @@ class TestLBFGSLogRegAndProbe:
         assert s_single > 0.7
         assert len(f_single) == 3
 
+        # Unsorted c_values still select identically to ascending order via warm start
+        s_rev, f_rev = logreg_probe_score(
+            x, y_cls, folds=3, seed=0, c_values=(10.0, 0.1, 1.0), max_iter=200
+        )
+        assert s_rev == pytest.approx(s_multi, abs=1e-6)
+        assert f_rev == pytest.approx(f_multi, abs=1e-6)
+
     def test_logreg_validation_errors(self) -> None:
         x, _, y_cls = _make_clf_data(n=10, d=3)
         with pytest.raises(ValueError, match='c_values must be non-empty'):
             logreg_probe_score(x, y_cls, c_values=())
+        with pytest.raises(ValueError, match='finite and positive'):
+            logreg_probe_score(x, y_cls, c_values=(1.0, -0.5))
         with pytest.raises(ValueError, match='at least 2 valid samples'):
             logreg_probe_score(np.full((4, 2), np.nan), np.array([0, 1, 0, 1]))
 

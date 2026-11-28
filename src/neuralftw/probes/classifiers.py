@@ -208,13 +208,22 @@ class LBFGSLogReg:
         self.seed = int(seed)
         self.model: nn.Linear | None = None
 
-    def fit(self, x: Tensor, y: Tensor, n_classes: int | None = None) -> 'LBFGSLogReg':
+    def fit(
+        self,
+        x: Tensor,
+        y: Tensor,
+        n_classes: int | None = None,
+        *,
+        warm_start: bool = False,
+    ) -> 'LBFGSLogReg':
         """Fit logistic regression weights on standardized features.
 
         Args:
             x: Training feature tensor of shape ``(N, D)``.
             y: Training class indices tensor of shape ``(N,)`` with integer dtype.
             n_classes: Optional explicit number of classes (defaults to ``max(y) + 1``).
+            warm_start: If ``True`` and a compatible fitted model already exists,
+                continue L-BFGS from the existing weights instead of zero-initializing.
 
         Returns:
             The fitted :class:`LBFGSLogReg` instance.
@@ -224,9 +233,17 @@ class LBFGSLogReg:
         y_t = y.to(self.device, dtype=torch.long).contiguous()
         n, d = x_t.shape
         num_classes = int(y_t.max().item()) + 1 if n_classes is None else int(n_classes)
-        model = nn.Linear(d, num_classes, bias=True).to(self.device)
-        nn.init.zeros_(model.weight)
-        nn.init.zeros_(model.bias)
+        if (
+            warm_start
+            and self.model is not None
+            and self.model.weight.shape == (num_classes, d)
+        ):
+            model = self.model
+            model.train()
+        else:
+            model = nn.Linear(d, num_classes, bias=True).to(self.device)
+            nn.init.zeros_(model.weight)
+            nn.init.zeros_(model.bias)
         crit = nn.CrossEntropyLoss(reduction='mean')
         reg = 0.5 / (self.c * float(n))
         opt = torch.optim.LBFGS(
@@ -250,7 +267,14 @@ class LBFGSLogReg:
         self.model = model
         return self
 
-    @torch.no_grad()
+    @torch.inference_mode()
+    def _predict_tensor(self, x: Tensor) -> Tensor:
+        """Predict class indices on ``self.device``."""
+        if self.model is None:
+            raise RuntimeError('LBFGSLogReg must be fitted before calling predict.')
+        x_t = x.to(self.device, dtype=torch.float32).contiguous()
+        return self.model(x_t).argmax(dim=1)
+
     def predict(self, x: Tensor) -> NDArray[np.int64]:
         """Predict class indices for input features.
 
@@ -263,10 +287,7 @@ class LBFGSLogReg:
         Raises:
             RuntimeError: If called before :meth:`fit`.
         """
-        if self.model is None:
-            raise RuntimeError('LBFGSLogReg must be fitted before calling predict.')
-        x_t = x.to(self.device, dtype=torch.float32).contiguous()
-        return self.model(x_t).argmax(dim=1).cpu().numpy().astype(np.int64)
+        return self._predict_tensor(x).cpu().numpy().astype(np.int64)
 
 
 def logreg_probe_score(
@@ -309,6 +330,8 @@ def logreg_probe_score(
     """
     if len(c_values) == 0:
         raise ValueError('c_values must be non-empty.')
+    if any(not np.isfinite(c) or c <= 0.0 for c in c_values):
+        raise ValueError('All c_values must be finite and positive.')
     dev = resolve_device(device)
     valid = _valid_feature_label_mask(features, labels, 'classification')
     n_valid = int(valid.sum())
@@ -322,6 +345,7 @@ def logreg_probe_score(
     outer_splits, outer_groups = _resolve_outer_splits(
         n_valid, valid, folds, seed, test_mask, fold_assign
     )
+    c_order = np.argsort(c_values)
 
     fold_scores: list[float] = []
     for f, (tr_idx, te_idx) in enumerate(outer_splits):
@@ -332,21 +356,37 @@ def logreg_probe_score(
             c_scores = np.zeros(len(c_values), dtype=np.float64)
             for in_tr, in_val in in_splits:
                 x_itr_np, x_ival_np = _standardize_fold(feats[in_tr], feats[in_val])
-                x_itr = torch.as_tensor(x_itr_np, dtype=torch.float32)
-                x_ival = torch.as_tensor(x_ival_np, dtype=torch.float32)
-                y_itr = torch.as_tensor(y[in_tr], dtype=torch.long)
-                y_ival = y[in_val]
-                for ci, c_val in enumerate(c_values):
-                    clf = LBFGSLogReg(
-                        c=float(c_val), max_iter=max_iter, device=dev, seed=seed
-                    ).fit(x_itr, y_itr, n_classes=n_classes)
-                    c_scores[ci] += float(np.mean(clf.predict(x_ival) == y_ival))
+                x_itr = torch.as_tensor(
+                    x_itr_np, dtype=torch.float32, device=dev
+                ).contiguous()
+                x_ival = torch.as_tensor(
+                    x_ival_np, dtype=torch.float32, device=dev
+                ).contiguous()
+                y_itr = torch.as_tensor(
+                    y[in_tr], dtype=torch.long, device=dev
+                ).contiguous()
+                y_ival = torch.as_tensor(y[in_val], dtype=torch.long, device=dev)
+                scores_t = torch.empty(len(c_values), dtype=torch.float32, device=dev)
+                clf = LBFGSLogReg(
+                    c=float(c_values[int(c_order[0])]),
+                    max_iter=max_iter,
+                    device=dev,
+                    seed=seed,
+                )
+                for ci in c_order:
+                    idx = int(ci)
+                    clf.c = float(c_values[idx])
+                    clf.fit(x_itr, y_itr, n_classes=n_classes, warm_start=True)
+                    scores_t[idx] = (
+                        (clf._predict_tensor(x_ival) == y_ival).float().mean()
+                    )
+                c_scores += scores_t.cpu().numpy().astype(np.float64)
             best_c = float(c_values[int(np.argmax(c_scores))])
 
         x_tr_np, x_te_np = _standardize_fold(feats[tr_idx], feats[te_idx])
-        x_tr = torch.as_tensor(x_tr_np, dtype=torch.float32)
-        x_te = torch.as_tensor(x_te_np, dtype=torch.float32)
-        y_tr = torch.as_tensor(y[tr_idx], dtype=torch.long)
+        x_tr = torch.as_tensor(x_tr_np, dtype=torch.float32, device=dev).contiguous()
+        x_te = torch.as_tensor(x_te_np, dtype=torch.float32, device=dev).contiguous()
+        y_tr = torch.as_tensor(y[tr_idx], dtype=torch.long, device=dev).contiguous()
         y_te = y[te_idx]
         model = LBFGSLogReg(c=best_c, max_iter=max_iter, device=dev, seed=seed).fit(
             x_tr, y_tr, n_classes=n_classes
@@ -420,16 +460,22 @@ def mlp_probe_score(
     if n_valid < 2:
         raise ValueError(f'Need at least 2 valid samples, got {n_valid}.')
 
-    feats = np.asarray(features[valid], dtype=np.float32)
+    feats_t = torch.as_tensor(
+        np.asarray(features[valid], dtype=np.float32), dtype=torch.float32, device=dev
+    )
     lab = np.asarray(labels)[valid]
     is_reg = task_type == 'regression'
+    y_raw_t: Tensor | None = None
+    y_cls_t: Tensor | None = None
+    y_cls = np.empty(0, dtype=np.int64)
     if is_reg:
-        y_raw = lab.astype(np.float32)
-        y_cls = np.empty(0, dtype=np.int64)
+        y_raw_t = torch.as_tensor(
+            lab.astype(np.float32), dtype=torch.float32, device=dev
+        )
         n_out = 1
     else:
         classes, y_cls = np.unique(lab, return_inverse=True)
-        y_raw = np.empty(0, dtype=np.float32)
+        y_cls_t = torch.as_tensor(y_cls, dtype=torch.long, device=dev)
         n_out = len(classes)
 
     outer_splits, _ = _resolve_outer_splits(
@@ -439,35 +485,28 @@ def mlp_probe_score(
     fold_scores: list[float] = []
     for tr_i, te_i in outer_splits:
         torch.manual_seed(seed)
-        mean = feats[tr_i].mean(axis=0)
-        std = feats[tr_i].std(axis=0)
+        tr_t = torch.as_tensor(tr_i, dtype=torch.long, device=dev)
+        te_t = torch.as_tensor(te_i, dtype=torch.long, device=dev)
+        xtr_raw = feats_t[tr_t]
+        xte_raw = feats_t[te_t]
+        mean = xtr_raw.mean(dim=0, keepdim=True)
+        std = xtr_raw.std(dim=0, correction=0, keepdim=True)
         keep = std > 1e-4
-        sd = np.where(keep, std, 1.0)
+        sd = torch.where(keep, std, torch.ones_like(std))
+        xtr = (((xtr_raw - mean) / sd) * keep).clamp_(-10.0, 10.0)
+        xte = (((xte_raw - mean) / sd) * keep).clamp_(-10.0, 10.0)
 
-        def _stdz(
-            arr: NDArray[np.float32],
-            m: NDArray[np.float32] = mean,
-            s: NDArray[np.float32] = sd,
-            k_mask: NDArray[np.bool_] = keep,
-        ) -> Tensor:
-            z = (arr - m) / s
-            z[:, ~k_mask] = 0.0
-            return torch.as_tensor(
-                np.clip(z, -10.0, 10.0), dtype=torch.float32, device=dev
-            )
-
-        xtr = _stdz(feats[tr_i])
-        xte = _stdz(feats[te_i])
+        y_te_norm_t: Tensor | None = None
         if is_reg:
-            ymu = float(y_raw[tr_i].mean())
-            ysd = float(y_raw[tr_i].std() + 1e-8)
-            y_tr_t = torch.as_tensor(
-                (y_raw[tr_i] - ymu) / ysd, dtype=torch.float32, device=dev
-            ).unsqueeze(1)
-            y_te_norm = (y_raw[te_i] - ymu) / ysd
+            assert y_raw_t is not None
+            y_tr_raw = y_raw_t[tr_t]
+            ymu = y_tr_raw.mean()
+            ysd = y_tr_raw.std(correction=0) + 1e-8
+            y_tr_t = ((y_tr_raw - ymu) / ysd).unsqueeze(1)
+            y_te_norm_t = (y_raw_t[te_t] - ymu) / ysd
         else:
-            y_tr_t = torch.as_tensor(y_cls[tr_i], dtype=torch.long, device=dev)
-            y_te_norm = np.empty(0, dtype=np.float32)
+            assert y_cls_t is not None
+            y_tr_t = y_cls_t[tr_t]
 
         ntr = len(tr_i)
         nval = max(1, ntr // 10)
@@ -478,7 +517,7 @@ def mlp_probe_score(
         xt, yt = xtr_s[nval:], ytr_s[nval:]
 
         net = nn.Sequential(
-            nn.Linear(feats.shape[1], hidden),
+            nn.Linear(feats_t.shape[1], hidden),
             nn.ReLU(),
             nn.Dropout(dropout),
             nn.Linear(hidden, n_out),
@@ -500,26 +539,26 @@ def mlp_probe_score(
                 nn.utils.clip_grad_norm_(net.parameters(), 1.0)
                 opt.step()
             net.eval()
-            with torch.no_grad():
+            with torch.inference_mode():
                 vl = float(loss_fn(net(xv), yv))
             if vl < best_val - 1e-5:
                 best_val = vl
                 since = 0
-                best_state = {
-                    k: v.detach().clone() for k, v in net.state_dict().items()
-                }
+                for k, v in net.state_dict().items():
+                    best_state[k].copy_(v)
             else:
                 since += 1
                 if since >= patience:
                     break
         net.load_state_dict(best_state)
         net.eval()
-        with torch.no_grad():
+        with torch.inference_mode():
             pred = net(xte)
             if is_reg:
-                p = pred.squeeze(1).cpu().numpy()
-                ss_res = float(np.sum((y_te_norm - p) ** 2))
-                ss_tot = float(np.sum((y_te_norm - y_te_norm.mean()) ** 2)) + 1e-12
+                assert y_te_norm_t is not None
+                p = pred.squeeze(1)
+                ss_res = ((y_te_norm_t - p) ** 2).sum()
+                ss_tot = ((y_te_norm_t - y_te_norm_t.mean()) ** 2).sum() + 1e-12
                 fold_scores.append(float(1.0 - ss_res / ss_tot))
             else:
                 pred_cls = pred.argmax(dim=1).cpu().numpy().astype(np.int64)
