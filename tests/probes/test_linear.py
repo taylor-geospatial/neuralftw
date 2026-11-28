@@ -270,6 +270,60 @@ class TestLinearProbeScore:
         assert s_ch.shape == (2,)
         assert isinstance(s_ch_c, float)
 
+    def test_chunked_primal_gram_matches_unchunked_and_sklearn(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from neuralftw.probes import linear as lin_mod
+
+        x, y_reg, y_cls = _make_regression_data(seed=19, n=120, d=12)
+        test_mask = np.zeros(len(x), dtype=np.bool_)
+        test_mask[90:] = True
+        for standardize in (False, True):
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore', UserWarning)
+                s_full, _, oof_full = linear_probe_score(
+                    x,
+                    y_reg,
+                    task_type='regression',
+                    test_mask=test_mask,
+                    alphas=(10.0,),
+                    standardize=standardize,
+                    return_oof=True,
+                )
+                sc_full, _ = linear_probe_score(
+                    x,
+                    y_cls,
+                    task_type='classification',
+                    folds=3,
+                    alphas=(0.1, 10.0),
+                    standardize=standardize,
+                )
+                # Force multi-chunk Gram accumulation (~16 rows per chunk)
+                monkeypatch.setattr(lin_mod, '_GRAM_CHUNK_ELEMS', 192)
+                s_chunk, _, oof_chunk = linear_probe_score(
+                    x,
+                    y_reg,
+                    task_type='regression',
+                    test_mask=test_mask,
+                    alphas=(10.0,),
+                    standardize=standardize,
+                    return_oof=True,
+                )
+                sc_chunk, _ = linear_probe_score(
+                    x,
+                    y_cls,
+                    task_type='classification',
+                    folds=3,
+                    alphas=(0.1, 10.0),
+                    standardize=standardize,
+                )
+                monkeypatch.undo()
+            np.testing.assert_allclose(
+                oof_chunk[test_mask], oof_full[test_mask], atol=1e-11
+            )
+            np.testing.assert_allclose(s_chunk, s_full, atol=1e-12)
+            np.testing.assert_allclose(sc_chunk, sc_full, atol=1e-12)
+
     def test_dual_alpha_path_matches_sklearn_across_alpha_batches(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -22,6 +22,7 @@ RIDGE_ALPHAS: tuple[float, ...] = tuple(
 MRL_BOUNDARIES: tuple[int, ...] = (64, 128, 256, 512, 1024, 2048)
 CHUNK_GAMMAS: tuple[float, ...] = (1.0, 3.0, 10.0, 100.0, 1000.0)
 _ALPHA_BATCH_ELEMS: int = 8 * 1024 * 1024
+_GRAM_CHUNK_ELEMS: int = 16 * 1024 * 1024
 
 
 def chunked_penalty_weights(
@@ -245,17 +246,6 @@ def _valid_feature_label_mask(
     return np.asarray(valid_y & valid_x, dtype=np.bool_)
 
 
-def _standardize_train_test(
-    x_tr: Tensor, x_te: Tensor, thresh: float = 1e-4
-) -> tuple[Tensor, Tensor]:
-    """Z-score using training-fold statistics and zero near-constant channels."""
-    mean = x_tr.mean(0, keepdim=True)
-    std = x_tr.std(0, keepdim=True)
-    keep = std > thresh
-    sd = torch.where(keep, std, torch.ones_like(std))
-    return ((x_tr - mean) / sd) * keep, ((x_te - mean) / sd) * keep
-
-
 def _resolve_outer_splits(
     n_valid: int,
     valid_mask: NDArray[np.bool_],
@@ -354,44 +344,158 @@ def _score_predictions(
     return np.array([acc], dtype=np.float64)
 
 
-def _centered_split(
+def _fold_standardize_stats(
+    feats: Tensor, train_idx: Tensor, standardize: bool, chunk_rows: int
+) -> tuple[Tensor | None, Tensor | None, Tensor | None, Tensor]:
+    """Compute training-fold standardization stats and float64 mean in bounded memory."""
+    n_tr = int(train_idx.shape[0])
+    d = int(feats.shape[1])
+    dev = feats.device
+    sum64 = torch.zeros((1, d), dtype=torch.float64, device=dev)
+    for s in range(0, n_tr, chunk_rows):
+        sum64.add_(feats[train_idx[s : s + chunk_rows]].double().sum(0, keepdim=True))
+    mean64 = sum64 / float(n_tr)
+    if not standardize:
+        return None, None, None, mean64
+
+    mean32 = mean64.float()
+    sq64 = torch.zeros((1, d), dtype=torch.float64, device=dev)
+    for s in range(0, n_tr, chunk_rows):
+        diff = feats[train_idx[s : s + chunk_rows]] - mean32
+        sq64.add_(diff.double().square_().sum(0, keepdim=True))
+    std32 = (sq64 / float(max(1, n_tr - 1))).sqrt().float()
+    keep = std32 > 1e-4
+    sd32 = torch.where(keep, std32, torch.ones_like(std32))
+    return mean32, sd32, keep, mean64
+
+
+def _transform_chunk(
+    xb: Tensor,
+    mean32: Tensor | None,
+    sd32: Tensor | None,
+    keep: Tensor | None,
+    x_mean: Tensor,
+) -> Tensor:
+    """Apply optional float32 standardization and in-place float64 centering."""
+    if mean32 is not None:
+        assert sd32 is not None
+        assert keep is not None
+        xb = ((xb - mean32) / sd32) * keep
+    xb_d = xb.double()
+    xb_d.sub_(x_mean)
+    return xb_d
+
+
+def _prepare_fold_split(
+    feats: Tensor, targets: Tensor, train_idx: Tensor, standardize: bool
+) -> tuple[
+    tuple[Tensor | None, Tensor | None, Tensor | None, Tensor],
+    Tensor,
+    tuple[Tensor, Tensor] | None,
+    tuple[Tensor, Tensor] | None,
+    int,
+]:
+    """Build either chunked primal ``(gram, rhs)`` (``N >= D``) or dual ``(xc, yc)``."""
+    n_tr = int(train_idx.shape[0])
+    d = int(feats.shape[1])
+    t_cols = int(targets.shape[1])
+    dev = feats.device
+    chunk_rows = max(1, _GRAM_CHUNK_ELEMS // max(1, d))
+    mean32, sd32, keep, x_mean = _fold_standardize_stats(
+        feats, train_idx, standardize, chunk_rows
+    )
+    y_sum = torch.zeros((1, t_cols), dtype=torch.float64, device=dev)
+    for s in range(0, n_tr, chunk_rows):
+        y_sum.add_(targets[train_idx[s : s + chunk_rows]].double().sum(0, keepdim=True))
+    y_mean = y_sum / float(n_tr)
+
+    if n_tr >= d:
+        gram = torch.zeros((d, d), dtype=torch.float64, device=dev)
+        rhs = torch.zeros((d, t_cols), dtype=torch.float64, device=dev)
+        if mean32 is not None:
+            assert sd32 is not None
+            assert keep is not None
+            z_sum = torch.zeros((1, d), dtype=torch.float64, device=dev)
+            for s in range(0, n_tr, chunk_rows):
+                idx_b = train_idx[s : s + chunk_rows]
+                zb = (((feats[idx_b] - mean32) / sd32) * keep).double()
+                z_sum.add_(zb.sum(0, keepdim=True))
+                yb_c = targets[idx_b].double()
+                yb_c.sub_(y_mean)
+                gram.addmm_(zb.T, zb)
+                rhs.addmm_(zb.T, yb_c)
+            x_mean = z_sum / float(n_tr)
+            gram.addmm_(x_mean.T, x_mean, beta=1.0, alpha=-float(n_tr))
+        else:
+            for s in range(0, n_tr, chunk_rows):
+                idx_b = train_idx[s : s + chunk_rows]
+                xb_c = feats[idx_b].double()
+                xb_c.sub_(x_mean)
+                yb_c = targets[idx_b].double()
+                yb_c.sub_(y_mean)
+                gram.addmm_(xb_c.T, xb_c)
+                rhs.addmm_(xb_c.T, yb_c)
+        return (mean32, sd32, keep, x_mean), y_mean, (gram, rhs), None, chunk_rows
+
+    x_tr = feats[train_idx]
+    if mean32 is not None:
+        assert sd32 is not None
+        assert keep is not None
+        x_tr = ((x_tr - mean32) / sd32) * keep
+    xc = x_tr.double()
+    x_mean = xc.mean(0, keepdim=True)
+    xc.sub_(x_mean)
+    yc = targets[train_idx].double()
+    yc.sub_(y_mean)
+    return (mean32, sd32, keep, x_mean), y_mean, None, (xc, yc), chunk_rows
+
+
+def _project_test_primal(
     feats: Tensor,
-    targets: Tensor,
-    train_idx: Tensor,
     test_idx: Tensor,
-    standardize: bool,
-) -> tuple[Tensor, Tensor, Tensor, Tensor]:
-    """Standardize and center a fold split in float64."""
-    x_tr, x_te = feats[train_idx], feats[test_idx]
-    if standardize:
-        x_tr, x_te = _standardize_train_test(x_tr, x_te)
-    x_tr_d = x_tr.double()
-    x_te_d = x_te.double()
-    y_tr_d = targets[train_idx].double()
-    x_mean = x_tr_d.mean(0, keepdim=True)
-    y_mean = y_tr_d.mean(0, keepdim=True)
-    return x_tr_d - x_mean, y_tr_d - y_mean, x_te_d - x_mean, y_mean
+    stats: tuple[Tensor | None, Tensor | None, Tensor | None, Tensor],
+    proj_mat: Tensor,
+    chunk_rows: int,
+) -> Tensor:
+    """Project centered test features onto ``proj_mat`` in bounded memory."""
+    mean32, sd32, keep, x_mean = stats
+    n_te = int(test_idx.shape[0])
+    out = torch.empty(
+        (n_te, proj_mat.shape[1]), dtype=torch.float64, device=feats.device
+    )
+    for s in range(0, n_te, chunk_rows):
+        e = min(s + chunk_rows, n_te)
+        xb_c = _transform_chunk(feats[test_idx[s:e]], mean32, sd32, keep, x_mean)
+        torch.mm(xb_c, proj_mat, out=out[s:e])
+    return out
 
 
 def _spectral_factors(
-    xc: Tensor,
-    yc: Tensor,
-    xte_c: Tensor,
+    feats: Tensor,
+    test_idx: Tensor,
+    stats: tuple[Tensor | None, Tensor | None, Tensor | None, Tensor],
     scale: Tensor | None,
+    chunk_rows: int,
     primal_gram: tuple[Tensor, Tensor] | None = None,
+    dual_xy: tuple[Tensor, Tensor] | None = None,
 ) -> tuple[Tensor, Tensor, Tensor]:
     """Return ``(evals, proj, xte_v)`` via primal (``N >= D``) or dual (``N < D``) Gram."""
     if primal_gram is not None:
         gram, rhs = primal_gram
         if scale is None:
-            g_p, rhs_p, xte_p = gram, rhs, xte_c
+            g_p, rhs_p = gram, rhs
         else:
             g_p = scale[:, None] * gram * scale[None, :]
             rhs_p = scale[:, None] * rhs
-            xte_p = xte_c * scale[None, :]
         evals, evecs = torch.linalg.eigh(g_p)
         evals = evals.clamp_min(0.0)
-        return evals, evecs.T @ rhs_p, xte_p @ evecs
+        proj_mat = evecs if scale is None else scale[:, None] * evecs
+        xte_v = _project_test_primal(feats, test_idx, stats, proj_mat, chunk_rows)
+        return evals, evecs.T @ rhs_p, xte_v
+    assert dual_xy is not None
+    xc, yc = dual_xy
+    mean32, sd32, keep, x_mean = stats
+    xte_c = _transform_chunk(feats[test_idx], mean32, sd32, keep, x_mean)
     if scale is None:
         x_s, xte_s = xc, xte_c
     else:
@@ -414,13 +518,12 @@ def _eval_profiles_alpha_path(
     standardize: bool,
 ) -> NDArray[np.float64]:
     """Score all ``(profile, alpha)`` pairs on-device from one centered float64 split."""
-    xc, yc, xte_c, y_mean = _centered_split(
-        feats, targets, train_idx, test_idx, standardize
+    stats, y_mean, primal_gram, dual_xy, chunk_rows = _prepare_fold_split(
+        feats, targets, train_idx, standardize
     )
-    primal_gram = (xc.T @ xc, xc.T @ yc) if xc.shape[0] >= xc.shape[1] else None
 
     n_alphas = len(alphas)
-    n_te = int(xte_c.shape[0])
+    n_te = int(test_idx.shape[0])
     t_cols = int(targets.shape[1])
     n_targets = t_cols if task_type == 'regression' else 1
     alphas_t = torch.tensor(alphas, dtype=torch.float64, device=feats.device)
@@ -436,11 +539,13 @@ def _eval_profiles_alpha_path(
     c_te = class_idx[test_idx] if class_idx is not None else None
     # Spectrum size: D on the primal path, N_tr on the dual path. The batched
     # ``weights`` (rank, T * n_b) can outgrow ``pred`` (n_te, T, n_b), so budget both.
-    rank = int(xc.shape[1] if primal_gram is not None else xc.shape[0])
+    rank = int(feats.shape[1] if primal_gram is not None else train_idx.shape[0])
     step = max(1, min(n_alphas, _ALPHA_BATCH_ELEMS // max(1, max(n_te, rank) * t_cols)))
 
     for pi, scale in enumerate(scales):
-        evals, proj, xte_v = _spectral_factors(xc, yc, xte_c, scale, primal_gram)
+        evals, proj, xte_v = _spectral_factors(
+            feats, test_idx, stats, scale, chunk_rows, primal_gram, dual_xy
+        )
         for a0 in range(0, n_alphas, step):
             a1 = min(a0 + step, n_alphas)
             n_b = a1 - a0
@@ -472,15 +577,16 @@ def _predict_selected(
     standardize: bool,
 ) -> Tensor:
     """Refit on ``train_idx`` for each selected ``(profile, alpha)`` and predict ``test_idx``."""
-    xc, yc, xte_c, y_mean = _centered_split(
-        feats, targets, train_idx, test_idx, standardize
+    stats, y_mean, primal_gram, dual_xy, chunk_rows = _prepare_fold_split(
+        feats, targets, train_idx, standardize
     )
-    primal_gram = (xc.T @ xc, xc.T @ yc) if xc.shape[0] >= xc.shape[1] else None
     n_test = int(test_idx.shape[0])
     if task_type == 'classification':
         pi = int(chosen_pi[0])
         ai = int(chosen_ai[0])
-        evals, proj, xte_v = _spectral_factors(xc, yc, xte_c, scales[pi], primal_gram)
+        evals, proj, xte_v = _spectral_factors(
+            feats, test_idx, stats, scales[pi], chunk_rows, primal_gram, dual_xy
+        )
         return xte_v @ (proj / (evals[:, None] + alphas[ai])) + y_mean
 
     pred = torch.empty(
@@ -491,8 +597,9 @@ def _predict_selected(
         sub_gram = (
             None if primal_gram is None else (primal_gram[0], primal_gram[1][:, cols])
         )
+        sub_dual = None if dual_xy is None else (dual_xy[0], dual_xy[1][:, cols])
         evals, proj, xte_v = _spectral_factors(
-            xc, yc[:, cols], xte_c, scales[int(pi)], sub_gram
+            feats, test_idx, stats, scales[int(pi)], chunk_rows, sub_gram, sub_dual
         )
         for ai in np.unique(chosen_ai[cols]):
             local_idx = np.flatnonzero(chosen_ai[cols] == ai)
@@ -543,7 +650,11 @@ def _run_ridge_cv(
     if n_valid < 2:
         raise ValueError(f'Need at least 2 valid samples, got {n_valid}.')
 
-    feats = torch.as_tensor(features[valid], dtype=torch.float32, device=dev)
+    feats = torch.as_tensor(
+        features if n_valid == len(features) else features[valid],
+        dtype=torch.float32,
+        device=dev,
+    )
     lab_arr = np.asarray(labels)
     multi = task_type == 'regression' and lab_arr.ndim == 2
     class_idx: Tensor | None = None
