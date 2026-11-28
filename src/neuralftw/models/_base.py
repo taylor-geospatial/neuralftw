@@ -189,18 +189,27 @@ class LocationEncoder(nn.Module, ABC):
         Returns:
             Float32 NumPy array of shape ``(B, D)``.
         """
-        coords = torch.as_tensor(
-            np.stack((lon, lat), axis=-1), dtype=torch.float32, device=self.device
-        )
+        coords_np = np.empty((len(lon), 2), dtype=np.float32)
+        coords_np[:, 0] = lon
+        coords_np[:, 1] = lat
+        coords = torch.as_tensor(coords_np, dtype=torch.float32, device=self.device)
         year_tensor = (
             None
             if year is None
-            else torch.as_tensor(year, dtype=torch.float32, device=self.device)
+            else torch.as_tensor(
+                np.asarray(year, dtype=np.float32),
+                dtype=torch.float32,
+                device=self.device,
+            )
         )
         month_tensor = (
             None
             if month is None
-            else torch.as_tensor(month, dtype=torch.float32, device=self.device)
+            else torch.as_tensor(
+                np.asarray(month, dtype=np.float32),
+                dtype=torch.float32,
+                device=self.device,
+            )
         )
         with torch.inference_mode():
             out = self(coords, year=year_tensor, month=month_tensor)
@@ -257,19 +266,29 @@ class LocationEncoder(nn.Module, ABC):
         if n == 0:
             return np.empty((0, 0), dtype=np.float32)
 
-        chunks: list[NDArray[np.float32]] = []
-        for start in range(0, n, self.batch_size):
-            stop = start + self.batch_size
+        first_stop = min(self.batch_size, n)
+        first = np.asarray(
+            self._encode(
+                lon_arr[:first_stop],
+                lat_arr[:first_stop],
+                None if year_arr is None else year_arr[:first_stop],
+                None if month_arr is None else month_arr[:first_stop],
+            ),
+            dtype=np.float32,
+        )
+        if first_stop == n:
+            return first
+
+        out = np.empty((n, first.shape[1]), dtype=np.float32)
+        out[:first_stop] = first
+        for start in range(first_stop, n, self.batch_size):
+            stop = min(start + self.batch_size, n)
             year_chunk = None if year_arr is None else year_arr[start:stop]
             month_chunk = None if month_arr is None else month_arr[start:stop]
-            emb = np.asarray(
-                self._encode(
-                    lon_arr[start:stop], lat_arr[start:stop], year_chunk, month_chunk
-                ),
-                dtype=np.float32,
+            out[start:stop] = self._encode(
+                lon_arr[start:stop], lat_arr[start:stop], year_chunk, month_chunk
             )
-            chunks.append(emb)
-        return np.concatenate(chunks, axis=0)
+        return out
 
 
 __all__ = ('LocationEncoder', 'Weights', 'WeightsEnum')

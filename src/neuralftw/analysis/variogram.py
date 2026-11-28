@@ -221,6 +221,9 @@ def empirical_semivariogram(
     sums = np.zeros(n_bins, dtype=np.float64)
     counts = np.zeros(n_bins, dtype=np.float64)
 
+    rlon = np.radians(lon_arr)
+    rlat = np.radians(lat_arr)
+    cos_lat = np.cos(rlat)
     rng = np.random.default_rng(seed)
     chunk_size = max(1024, min(65536, 4_000_000 // max(1, emb.shape[1])))
     remaining = n_pairs
@@ -234,9 +237,13 @@ def empirical_semivariogram(
         idx_j = idx_j[keep]
         if idx_i.shape[0] == 0:
             continue
-        dist_km = _haversine_km(
-            lon_arr[idx_i], lat_arr[idx_i], lon_arr[idx_j], lat_arr[idx_j]
+        dlat = rlat[idx_j] - rlat[idx_i]
+        dlon = rlon[idx_j] - rlon[idx_i]
+        a = (
+            np.sin(0.5 * dlat) ** 2
+            + cos_lat[idx_i] * cos_lat[idx_j] * np.sin(0.5 * dlon) ** 2
         )
+        dist_km = 2.0 * EARTH_RADIUS_KM * np.arcsin(np.sqrt(np.clip(a, 0.0, 1.0)))
         bin_idx = np.digitize(dist_km, edges) - 1
         in_range = (bin_idx >= 0) & (bin_idx < n_bins)
         if not np.any(in_range):
@@ -245,9 +252,10 @@ def empirical_semivariogram(
         sel_j = idx_j[in_range]
         sel_bins = bin_idx[in_range]
         diff = emb[sel_i] - emb[sel_j]
-        sq = 0.5 * np.sum(diff * diff, axis=1)
-        np.add.at(sums, sel_bins, sq)
-        np.add.at(counts, sel_bins, 1.0)
+        np.square(diff, out=diff)
+        sq = 0.5 * diff.sum(axis=1)
+        sums += np.bincount(sel_bins, weights=sq, minlength=n_bins)
+        counts += np.bincount(sel_bins, minlength=n_bins)
 
     semivariance = np.full(n_bins, np.nan, dtype=np.float64)
     nonzero = counts > 0.0
