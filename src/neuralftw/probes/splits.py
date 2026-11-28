@@ -22,6 +22,16 @@ BUNDLED_CITIES15000_PATH = os.path.normpath(
 RANDOM_FOLD_ALGORITHM = 'torch-randperm-v1'
 
 
+def _kdtree_workers() -> int:
+    """Return the worker count for ``KDTree.query`` on the CPUs this process may use.
+
+    ``workers=-1`` spawns one thread per machine core (``os.cpu_count()``) and ignores
+    CPU affinity, so a cgroup- or affinity-limited process (SLURM allocation,
+    container) pays the spawn cost of every core on every query.
+    """
+    return os.process_cpu_count() or 1
+
+
 def _unit_xyz(
     lat: NDArray[np.floating[Any]], lon: NDArray[np.floating[Any]]
 ) -> NDArray[np.float64]:
@@ -202,7 +212,7 @@ def urban_rural_tags(
         return np.empty(0, dtype=np.int64)
 
     tree = KDTree(_unit_xyz(c_lat, c_lon))
-    chord, _ = tree.query(_unit_xyz(lat_arr, lon_arr))
+    chord, _ = tree.query(_unit_xyz(lat_arr, lon_arr), workers=_kdtree_workers())
     dist_km = _chord_to_km(np.asarray(chord, dtype=np.float64))
     return np.where(dist_km <= urban_km, 0, np.where(dist_km > rural_km, 1, -1)).astype(
         np.int64
@@ -244,7 +254,7 @@ def buffered_exclusion_mask(
         return np.ones(tr.size, dtype=np.bool_)
     xyz_tr = _unit_xyz(lat_arr[tr], lon_arr[tr])
     xyz_te = _unit_xyz(lat_arr[te], lon_arr[te])
-    chord, _ = KDTree(xyz_te).query(xyz_tr)
+    chord, _ = KDTree(xyz_te).query(xyz_tr, workers=_kdtree_workers())
     dist_km = _chord_to_km(np.asarray(chord, dtype=np.float64))
     return np.asarray(dist_km >= radius_km, dtype=np.bool_)
 

@@ -12,7 +12,7 @@ from scipy.spatial import KDTree
 
 from .linear import _resolve_outer_splits
 from .metrics import confusion_matrix
-from .splits import EARTH_RADIUS_KM, _unit_xyz, spatial_fold_ids
+from .splits import EARTH_RADIUS_KM, _kdtree_workers, _unit_xyz, spatial_fold_ids
 
 _VARIO_POINTS = 3000
 _VARIO_RANDOM_PAIRS = 200_000
@@ -119,7 +119,7 @@ def idw_probe_score(
     for tr_idx, te_idx in outer_splits:
         tree = KDTree(xyz[tr_idx])
         k_eff = min(k, len(tr_idx))
-        chord, raw_idx = tree.query(xyz[te_idx], k=k_eff)
+        chord, raw_idx = tree.query(xyz[te_idx], k=k_eff, workers=_kdtree_workers())
         chord_2d = np.asarray(chord, dtype=np.float64).reshape(len(te_idx), k_eff)
         nn_idx = np.asarray(raw_idx, dtype=np.int64).reshape(len(te_idx), k_eff)
         dist_km = 2.0 * EARTH_RADIUS_KM * np.arcsin(np.clip(0.5 * chord_2d, 0.0, 1.0))
@@ -133,9 +133,13 @@ def idw_probe_score(
             fold_scores.append(float(1.0 - ss_res / ss_tot))
         else:
             neigh = y_cls[tr_idx][nn_idx]
-            votes = np.zeros((len(te_idx), n_classes), dtype=np.float64)
-            rows = np.repeat(np.arange(len(te_idx)), k_eff)
-            np.add.at(votes, (rows, neigh.ravel()), weights.ravel())
+            flat_idx = (
+                np.repeat(np.arange(len(te_idx), dtype=np.int64), k_eff) * n_classes
+                + neigh.ravel()
+            )
+            votes = np.bincount(
+                flat_idx, weights=weights.ravel(), minlength=len(te_idx) * n_classes
+            ).reshape(len(te_idx), n_classes)
             pred_cls = votes.argmax(axis=1).astype(np.int64)
             if confusions is not None:
                 confusions.append(confusion_matrix(y_cls[te_idx], pred_cls, n_classes))
@@ -169,7 +173,7 @@ def _fit_variograms(
     i = rs.choice(n, _VARIO_RANDOM_PAIRS)
     j = rs.choice(n, _VARIO_RANDOM_PAIRS)
     k_nn = min(_VARIO_NN + 1, n)
-    _, nn = KDTree(x).query(x[s], k=k_nn)
+    _, nn = KDTree(x).query(x[s], k=k_nn, workers=_kdtree_workers())
     nn_arr = np.asarray(nn).reshape(len(s), k_nn)
     i = np.concatenate([i, np.repeat(s, k_nn - 1)])
     j = np.concatenate([j, nn_arr[:, 1:].ravel()])
@@ -231,48 +235,92 @@ def _fit_variograms(
     return fits
 
 
-def _krige_weights(
-    x_tr: NDArray[np.float64], x_te: NDArray[np.float64], vario: dict[str, Any], k: int
-) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
-    """Compute local ordinary kriging weights for the *k* nearest training points."""
+def _krige_weights_batch(
+    x_tr: NDArray[np.float64],
+    x_te: NDArray[np.float64],
+    varios: list[dict[str, Any]],
+    k: int,
+) -> tuple[NDArray[np.int64], list[NDArray[np.float64]]]:
+    """Compute local ordinary kriging weights for one or more variograms sharing a neighborhood."""
     k_eff = min(k, len(x_tr))
-    _, raw_idx = KDTree(x_tr).query(x_te, k=k_eff)
+    raw_d0, raw_idx = KDTree(x_tr).query(x_te, k=k_eff, workers=_kdtree_workers())
+    d0_all = np.asarray(raw_d0, dtype=np.float64).reshape(len(x_te), k_eff)
     idx = np.asarray(raw_idx, dtype=np.int64).reshape(len(x_te), k_eff)
-    sill = float(vario['nugget']) + float(vario['psill'])
-    jitter = 1e-8 * max(sill, 1e-12)
-    out = np.empty((len(x_te), k_eff), dtype=np.float64)
+    outs = [np.empty((len(x_te), k_eff), dtype=np.float64) for _ in varios]
+    diag = np.arange(k_eff)
     for start in range(0, len(x_te), _KRIGE_CHUNK):
         stop = min(start + _KRIGE_CHUNK, len(x_te))
         ii = idx[start:stop]
         xn = x_tr[ii]  # (m, k, 3)
-        dnn = np.linalg.norm(xn[:, :, None, :] - xn[:, None, :, :], axis=-1)
-        cov = float(vario['psill']) * _variogram_corr(
-            vario['model'], dnn, float(vario['range'])
-        )
-        diag = np.arange(k_eff)
-        cov[:, diag, diag] = sill + jitter
-        d0 = np.linalg.norm(xn - x_te[start:stop, None, :], axis=-1)
-        c0 = float(vario['psill']) * _variogram_corr(
-            vario['model'], d0, float(vario['range'])
-        )
-        c0 = np.where(d0 == 0.0, sill, c0)
+        sq = xn[:, :, 0:1] - xn[:, None, :, 0]
+        np.square(sq, out=sq)
+        diff = xn[:, :, 1:2] - xn[:, None, :, 1]
+        sq += np.square(diff, out=diff)
+        np.subtract(xn[:, :, 2:3], xn[:, None, :, 2], out=diff)
+        sq += np.square(diff, out=diff)
+        del diff
+        dnn = np.sqrt(sq, out=sq)
+        d0 = d0_all[start:stop]
         m = len(ii)
         lhs = np.ones((m, k_eff + 1, k_eff + 1), dtype=np.float64)
-        lhs[:, :k_eff, :k_eff] = cov
         lhs[:, k_eff, k_eff] = 0.0
         rhs = np.ones((m, k_eff + 1), dtype=np.float64)
-        rhs[:, :k_eff] = c0
-        try:
-            w = np.linalg.solve(lhs, rhs[..., None])[..., 0]
-        except np.linalg.LinAlgError:
-            w = np.stack(
-                [
-                    np.linalg.lstsq(lhs_i, rhs_i, rcond=None)[0]
-                    for lhs_i, rhs_i in zip(lhs, rhs, strict=True)
-                ]
-            )
-        out[start:stop] = w[:, :k_eff]
-    return idx, out
+        for vi, vario in enumerate(varios):
+            sill = float(vario['nugget']) + float(vario['psill'])
+            jitter = 1e-8 * max(sill, 1e-12)
+            psill = float(vario['psill'])
+            rng = float(vario['range'])
+            model_name = vario['model']
+            cov = psill * _variogram_corr(model_name, dnn, rng)
+            cov[:, diag, diag] = sill + jitter
+            c0 = psill * _variogram_corr(model_name, d0, rng)
+            c0 = np.where(d0 == 0.0, sill, c0)
+            lhs[:, :k_eff, :k_eff] = cov
+            rhs[:, :k_eff] = c0
+            try:
+                w = np.linalg.solve(lhs, rhs[..., None])[..., 0]
+            except np.linalg.LinAlgError:
+                w = np.stack(
+                    [
+                        np.linalg.lstsq(lhs_i, rhs_i, rcond=None)[0]
+                        for lhs_i, rhs_i in zip(lhs, rhs, strict=True)
+                    ]
+                )
+            outs[vi][start:stop] = w[:, :k_eff]
+    return idx, outs
+
+
+def _krige_weights(
+    x_tr: NDArray[np.float64], x_te: NDArray[np.float64], vario: dict[str, Any], k: int
+) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
+    """Compute local ordinary kriging weights for the *k* nearest training points."""
+    idx, outs = _krige_weights_batch(x_tr, x_te, [vario], k)
+    return idx, outs[0]
+
+
+def _krige_regress_from_weights(
+    y_tr: NDArray[np.float64], idx: NDArray[np.int64], w: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Predict continuous values from precomputed kriging neighbors and weights."""
+    return np.asarray((w * y_tr[idx]).sum(axis=1), dtype=np.float64)
+
+
+def _krige_classify_from_weights(
+    y_tr: NDArray[np.int64],
+    idx: NDArray[np.int64],
+    w: NDArray[np.float64],
+    n_classes: int,
+) -> NDArray[np.int64]:
+    """Predict classes via median indicator kriging from precomputed weights."""
+    n_te, k_eff = idx.shape
+    flat_idx = (
+        np.repeat(np.arange(n_te, dtype=np.int64), k_eff) * n_classes
+        + y_tr[idx].ravel()
+    )
+    scores = np.bincount(
+        flat_idx, weights=w.ravel(), minlength=n_te * n_classes
+    ).reshape(n_te, n_classes)
+    return scores.argmax(axis=1).astype(np.int64)
 
 
 def _krige_regress(
@@ -284,7 +332,7 @@ def _krige_regress(
 ) -> NDArray[np.float64]:
     """Predict continuous values via local ordinary kriging."""
     idx, w = _krige_weights(x_tr, x_te, vario, k)
-    return np.asarray((w * y_tr[idx]).sum(axis=1), dtype=np.float64)
+    return _krige_regress_from_weights(y_tr, idx, w)
 
 
 def _krige_classify(
@@ -297,10 +345,7 @@ def _krige_classify(
 ) -> NDArray[np.int64]:
     """Predict classes via median indicator kriging."""
     idx, w = _krige_weights(x_tr, x_te, vario, k)
-    scores = np.zeros((len(x_te), n_classes), dtype=np.float64)
-    rows = np.repeat(np.arange(len(x_te)), idx.shape[1])
-    np.add.at(scores, (rows, y_tr[idx].ravel()), w.ravel())
-    return scores.argmax(axis=1).astype(np.int64)
+    return _krige_classify_from_weights(y_tr, idx, w, n_classes)
 
 
 def _select_kriging_model(
@@ -323,30 +368,30 @@ def _select_kriging_model(
     if bool(val.all()) or not bool(val.any()):
         return 'exponential'
     fits = _fit_variograms(x_tr[~val], y_tr[~val], seed, categorical=n_classes > 0)
+    names = list(fits)
+    idx, weights_list = _krige_weights_batch(
+        x_tr[~val], x_tr[val], [fits[m] for m in names], k
+    )
     if n_classes > 0:
         y_int = y_tr.astype(np.int64)
         err = {
             m: float(
                 np.mean(
-                    _krige_classify(x_tr[~val], y_int[~val], x_tr[val], v, n_classes, k)
+                    _krige_classify_from_weights(y_int[~val], idx, w, n_classes)
                     != y_int[val]
                 )
             )
-            for m, v in fits.items()
+            for m, w in zip(names, weights_list, strict=True)
         }
     else:
         y_flt = y_tr.astype(np.float64)
         err = {
             m: float(
                 np.mean(
-                    (
-                        _krige_regress(x_tr[~val], y_flt[~val], x_tr[val], v, k)
-                        - y_flt[val]
-                    )
-                    ** 2
+                    (_krige_regress_from_weights(y_flt[~val], idx, w) - y_flt[val]) ** 2
                 )
             )
-            for m, v in fits.items()
+            for m, w in zip(names, weights_list, strict=True)
         }
     return min(err, key=err.__getitem__)
 
