@@ -165,6 +165,109 @@ class TestLinearProbeScore:
                 expected_c = accuracy_score(y_cls[test_mask], pred_c)
                 np.testing.assert_allclose(score_c, expected_c, rtol=0, atol=1e-6)
 
+    def test_dual_gram_n_less_than_d_matches_sklearn(self) -> None:
+        x, y_reg, y_cls = _make_regression_data(seed=13, n=30, d=64)
+        test_mask = np.zeros(len(x), dtype=np.bool_)
+        test_mask[24:] = True
+        weights = chunked_penalty_weights(x.shape[1], gamma=4.0, boundaries=(16, 32))
+
+        for standardize in (False, True):
+            for alpha in (0.1, 10.0, 1000.0):
+                score_r, _, oof_r = linear_probe_score(
+                    x,
+                    y_reg,
+                    task_type='regression',
+                    test_mask=test_mask,
+                    alphas=(alpha,),
+                    standardize=standardize,
+                    return_oof=True,
+                )
+                x_tr = x[~test_mask].astype(np.float32)
+                x_te = x[test_mask].astype(np.float32)
+                if standardize:
+                    mu = x_tr.mean(0, keepdims=True)
+                    sd = x_tr.std(0, ddof=1, keepdims=True)
+                    keep = sd > 1e-4
+                    s = np.where(keep, sd, 1.0)
+                    x_tr = ((x_tr - mu) / s) * keep
+                    x_te = ((x_te - mu) / s) * keep
+                ref_r = Ridge(alpha=alpha, fit_intercept=True).fit(
+                    x_tr.astype(np.float64), y_reg[~test_mask].astype(np.float32)
+                )
+                ref_pred = ref_r.predict(x_te.astype(np.float64))
+                tol = 1e-5 if standardize else 1e-9
+                np.testing.assert_allclose(
+                    oof_r[test_mask], ref_pred, rtol=tol, atol=tol
+                )
+                expected_r = r2_score(y_reg[test_mask].astype(np.float32), ref_pred)
+                np.testing.assert_allclose(score_r, expected_r, rtol=0, atol=tol)
+
+                score_c, _ = linear_probe_score(
+                    x,
+                    y_cls,
+                    task_type='classification',
+                    test_mask=test_mask,
+                    alphas=(alpha,),
+                    standardize=standardize,
+                )
+                onehot = np.eye(3, dtype=np.float32)[y_cls[~test_mask]]
+                ref_c = Ridge(alpha=alpha, fit_intercept=True).fit(
+                    x_tr.astype(np.float64), onehot
+                )
+                pred_c = ref_c.predict(x_te.astype(np.float64)).argmax(axis=1)
+                np.testing.assert_allclose(
+                    score_c, accuracy_score(y_cls[test_mask], pred_c), rtol=0, atol=1e-6
+                )
+
+        # Dual path with generalized penalty weights + multi-target + chunked nested CV
+        y_multi = np.stack([y_reg, -0.5 * y_reg + 10.0], axis=1)
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', UserWarning)
+            s_w, _, oof_w = linear_probe_score(
+                x,
+                y_multi,
+                task_type='regression',
+                test_mask=test_mask,
+                alphas=(10.0,),
+                penalty_weights=weights,
+                standardize=False,
+                return_oof=True,
+            )
+            s_ch, _ = chunked_probe_score(
+                x,
+                y_multi,
+                task_type='regression',
+                folds=3,
+                alphas=(1.0, 100.0),
+                gammas=(1.0, 10.0),
+                boundaries=(16, 32),
+            )
+            s_ch_c, _ = chunked_probe_score(
+                x,
+                y_cls,
+                task_type='classification',
+                folds=3,
+                alphas=(1.0, 100.0),
+                gammas=(1.0, 10.0),
+                boundaries=(16, 32),
+            )
+        scale = weights**-0.5
+        ref_w = Ridge(alpha=10.0, fit_intercept=True).fit(
+            x[~test_mask].astype(np.float32).astype(np.float64) * scale,
+            y_multi[~test_mask].astype(np.float32),
+        )
+        np.testing.assert_allclose(
+            oof_w[test_mask],
+            ref_w.predict(x[test_mask].astype(np.float32).astype(np.float64) * scale),
+            rtol=1e-9,
+            atol=1e-9,
+        )
+        assert isinstance(s_w, np.ndarray)
+        assert s_w.shape == (2,)
+        assert isinstance(s_ch, np.ndarray)
+        assert s_ch.shape == (2,)
+        assert isinstance(s_ch_c, float)
+
     def test_multi_target_regression_penalty_weights_and_oof(self) -> None:
         x, y_reg, y_cls = _make_regression_data()
         y_multi = np.stack([y_reg, -0.5 * y_reg + 20.0], axis=1)
