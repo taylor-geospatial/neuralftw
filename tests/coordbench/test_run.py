@@ -516,3 +516,45 @@ class TestRunCoordBench:
         assert len(off_res) == 3
         assert all(r.split == 'official' for r in off_res)
         assert off_res[0].n_test == 20
+
+        # Multi-task batching for chunked (standard + urban/rural stratified) matches single-task
+        cfg_chunk = CoordConfig(
+            model=CoordModelConfig(name='xyz'),
+            datasets=('pdfm',),
+            evaluation=CoordEvaluationConfig(
+                methods=('chunked',), split='random', folds=2
+            ),
+            output=CoordOutputConfig(
+                file=str(tmp_path / 'chunk_multi.csv'), resume=False
+            ),
+        )
+        chunk_res = run_coordbench(cfg_chunk)
+        assert len(chunk_res) == 3
+
+        # Multi-task urban/rural stratified batching for linear & chunked
+        cities = _write_cities_file(tmp_path / 'cities_multi.txt')
+        ur_base = _make_urban_rural_bench('worldclim', task_type='regression')
+        reg_ur_multi = CoordBenchmark(
+            name=ur_base.name,
+            task_type='regression',
+            lat=ur_base.lat,
+            lon=ur_base.lon,
+            tasks={'t1': ur_base.tasks['val'], 't2': ur_base.tasks['val'] * 2.0 + 1.0},
+        )
+        monkeypatch.setattr(
+            run_mod, 'load_benchmarks', lambda *args, **kwargs: [reg_ur_multi]
+        )
+        cfg_ur_multi = CoordConfig(
+            model=CoordModelConfig(name='xyz'),
+            datasets=('worldclim',),
+            evaluation=CoordEvaluationConfig(
+                methods=('linear', 'chunked'),
+                split='urban_rural_stratified',
+                folds=2,
+                cities_path=str(cities),
+            ),
+            output=CoordOutputConfig(file=str(tmp_path / 'ur_multi.csv'), resume=False),
+        )
+        ur_multi_res = run_coordbench(cfg_ur_multi)
+        # 2 tasks x 2 methods x 2 strata = 8 rows
+        assert len(ur_multi_res) == 8

@@ -582,7 +582,7 @@ def _eval_standard_split(
     )
 
     results: list[CoordResult] = []
-    if bench.task_type == 'regression' and method == 'linear':
+    if bench.task_type == 'regression' and method in {'linear', 'chunked'}:
         assert features is not None
         for group in _group_regression_tasks(bench, pending_tasks):
             if len(group) > 1:
@@ -596,7 +596,10 @@ def _eval_standard_split(
                     if test_mask is not None
                     else n_samples
                 )
-                scores_arr, fold_scores_list = linear_probe_score(
+                probe_fn = (
+                    linear_probe_score if method == 'linear' else chunked_probe_score
+                )
+                scores_arr, fold_scores_list = probe_fn(
                     features,
                     y_mat,
                     task_type='regression',
@@ -760,7 +763,8 @@ def _eval_urban_rural_stratified(
     )
 
     results: list[CoordResult] = []
-    for task, labels in bench.tasks.items():
+    needed_by_task: dict[str, list[tuple[str, NDArray[np.bool_]]]] = {}
+    for task in bench.tasks:
         needed = [
             (label, mask)
             for label, mask in strata
@@ -775,57 +779,85 @@ def _eval_urban_rural_stratified(
             )
             not in completed
         ]
-        if not needed:
-            continue
+        if needed:
+            needed_by_task[task] = needed
 
+    if bench.task_type == 'regression' and method in {'linear', 'chunked'}:
+        assert features is not None
+        probe_fn = linear_probe_score if method == 'linear' else chunked_probe_score
+        for group in _group_regression_tasks(bench, list(needed_by_task)):
+            valid = _valid_row_mask(bench.tasks[group[0]], 'regression', features)
+            n_samples = int(valid.sum())
+            y_in: NDArray[np.float64] = (
+                np.column_stack([bench.tasks[t].astype(np.float64) for t in group])
+                if len(group) > 1
+                else bench.tasks[group[0]].astype(np.float64)
+            )
+            _, _, oof_raw = probe_fn(
+                features,
+                y_in,
+                task_type='regression',
+                folds=cfg.evaluation.folds,
+                seed=cfg.runtime.seed,
+                device=cfg.runtime.device,
+                return_oof=True,
+            )
+            oof_arr = np.asarray(oof_raw, dtype=np.float64)
+            for idx, task in enumerate(group):
+                oof_col = oof_arr[:, idx] if len(group) > 1 else oof_arr
+                task_labels = bench.tasks[task].astype(np.float64)
+                for split_label, stratum_mask in needed_by_task[task]:
+                    sub = valid & stratum_mask
+                    score = _r2_score_np(task_labels[sub], oof_col[sub])
+                    results.append(
+                        CoordResult(
+                            dataset=bench.name,
+                            task=task,
+                            task_type='regression',
+                            method=m_label,
+                            split=split_label,
+                            metric_name=metric_name,
+                            metric_value=score,
+                            ci_lower=score,
+                            ci_upper=score,
+                            n_folds=cfg.evaluation.folds,
+                            cell_deg=0.0,
+                            feature_dim=feat_dim,
+                            n_samples=n_samples,
+                            n_test=int(sub.sum()),
+                            seed=cfg.runtime.seed,
+                            model_name=model_name,
+                            model_target=model_target,
+                            fold_algorithm=RANDOM_FOLD_ALGORITHM,
+                        )
+                    )
+        return results
+
+    for task, needed in needed_by_task.items():
+        labels = bench.tasks[task]
         if method in {'linear', 'chunked'}:
             assert features is not None
             valid = _valid_row_mask(labels, bench.task_type, features)
             n_samples = int(valid.sum())
-            if method == 'linear':
-                _, _, oof = linear_probe_score(
-                    features,
-                    labels,
-                    task_type=bench.task_type,
-                    folds=cfg.evaluation.folds,
-                    seed=cfg.runtime.seed,
-                    device=cfg.runtime.device,
-                    return_oof=True,
-                )
-            else:
-                _, _, oof = chunked_probe_score(
-                    features,
-                    labels,
-                    task_type=bench.task_type,
-                    folds=cfg.evaluation.folds,
-                    seed=cfg.runtime.seed,
-                    device=cfg.runtime.device,
-                    return_oof=True,
-                )
-            y_cls: NDArray[np.int64] | None = None
-            n_classes = 0
-            if bench.task_type == 'classification':
-                y_cls, n_classes = _encode_labels_to_int(labels, valid)
+            probe_fn = linear_probe_score if method == 'linear' else chunked_probe_score
+            _, _, oof = probe_fn(
+                features,
+                labels,
+                task_type=bench.task_type,
+                folds=cfg.evaluation.folds,
+                seed=cfg.runtime.seed,
+                device=cfg.runtime.device,
+                return_oof=True,
+            )
+            y_cls, n_classes = _encode_labels_to_int(labels, valid)
 
             for split_label, stratum_mask in needed:
                 sub = valid & stratum_mask
-                n_test = int(sub.sum())
-                if bench.task_type == 'regression':
-                    score = _r2_score_np(
-                        labels[sub].astype(np.float64),
-                        np.asarray(oof, dtype=np.float64)[sub],
-                    )
-                    macro_f1 = bal_acc = kappa = None
-                else:
-                    assert y_cls is not None
-                    cm = confusion_matrix(
-                        y_cls[sub], np.asarray(oof, dtype=np.int64)[sub], n_classes
-                    )
-                    stats = classification_metrics_from_cm(cm)
-                    score = stats['accuracy']
-                    macro_f1 = stats['macro_f1']
-                    bal_acc = stats['balanced_accuracy']
-                    kappa = stats['cohen_kappa']
+                cm = confusion_matrix(
+                    y_cls[sub], np.asarray(oof, dtype=np.int64)[sub], n_classes
+                )
+                stats = classification_metrics_from_cm(cm)
+                score = stats['accuracy']
                 results.append(
                     CoordResult(
                         dataset=bench.name,
@@ -841,14 +873,14 @@ def _eval_urban_rural_stratified(
                         cell_deg=0.0,
                         feature_dim=feat_dim,
                         n_samples=n_samples,
-                        n_test=n_test,
+                        n_test=int(sub.sum()),
                         seed=cfg.runtime.seed,
                         model_name=model_name,
                         model_target=model_target,
                         fold_algorithm=RANDOM_FOLD_ALGORITHM,
-                        macro_f1=macro_f1,
-                        balanced_accuracy=bal_acc,
-                        cohen_kappa=kappa,
+                        macro_f1=stats['macro_f1'],
+                        balanced_accuracy=stats['balanced_accuracy'],
+                        cohen_kappa=stats['cohen_kappa'],
                     )
                 )
             continue
