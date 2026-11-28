@@ -12,7 +12,7 @@ from scipy.spatial import KDTree
 
 from .linear import _resolve_outer_splits
 from .metrics import confusion_matrix
-from .splits import EARTH_RADIUS_KM, _unit_xyz, spatial_fold_ids
+from .splits import EARTH_RADIUS_KM, _kdtree_workers, _unit_xyz, spatial_fold_ids
 
 _VARIO_POINTS = 3000
 _VARIO_RANDOM_PAIRS = 200_000
@@ -119,7 +119,7 @@ def idw_probe_score(
     for tr_idx, te_idx in outer_splits:
         tree = KDTree(xyz[tr_idx])
         k_eff = min(k, len(tr_idx))
-        chord, raw_idx = tree.query(xyz[te_idx], k=k_eff, workers=-1)
+        chord, raw_idx = tree.query(xyz[te_idx], k=k_eff, workers=_kdtree_workers())
         chord_2d = np.asarray(chord, dtype=np.float64).reshape(len(te_idx), k_eff)
         nn_idx = np.asarray(raw_idx, dtype=np.int64).reshape(len(te_idx), k_eff)
         dist_km = 2.0 * EARTH_RADIUS_KM * np.arcsin(np.clip(0.5 * chord_2d, 0.0, 1.0))
@@ -173,7 +173,7 @@ def _fit_variograms(
     i = rs.choice(n, _VARIO_RANDOM_PAIRS)
     j = rs.choice(n, _VARIO_RANDOM_PAIRS)
     k_nn = min(_VARIO_NN + 1, n)
-    _, nn = KDTree(x).query(x[s], k=k_nn, workers=-1)
+    _, nn = KDTree(x).query(x[s], k=k_nn, workers=_kdtree_workers())
     nn_arr = np.asarray(nn).reshape(len(s), k_nn)
     i = np.concatenate([i, np.repeat(s, k_nn - 1)])
     j = np.concatenate([j, nn_arr[:, 1:].ravel()])
@@ -243,7 +243,7 @@ def _krige_weights_batch(
 ) -> tuple[NDArray[np.int64], list[NDArray[np.float64]]]:
     """Compute local ordinary kriging weights for one or more variograms sharing a neighborhood."""
     k_eff = min(k, len(x_tr))
-    raw_d0, raw_idx = KDTree(x_tr).query(x_te, k=k_eff, workers=-1)
+    raw_d0, raw_idx = KDTree(x_tr).query(x_te, k=k_eff, workers=_kdtree_workers())
     d0_all = np.asarray(raw_d0, dtype=np.float64).reshape(len(x_te), k_eff)
     idx = np.asarray(raw_idx, dtype=np.int64).reshape(len(x_te), k_eff)
     outs = [np.empty((len(x_te), k_eff), dtype=np.float64) for _ in varios]

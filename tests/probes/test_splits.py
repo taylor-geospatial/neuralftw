@@ -1,16 +1,21 @@
 # Copyright (c) Taylor Geospatial. All rights reserved.
 # Licensed under the MIT License.
 
+import os
 import pathlib
+from typing import Any
 
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.spatial import KDTree
 
 from neuralftw._errors import DatasetNotFoundError
+from neuralftw.probes.spatial import idw_probe_score, kriging_probe_score
 from neuralftw.probes.splits import (
     BUNDLED_CITIES15000_PATH,
     RANDOM_FOLD_ALGORITHM,
+    _kdtree_workers,
     buffered_exclusion_mask,
     load_geonames_cities,
     random_fold_ids,
@@ -111,6 +116,38 @@ class TestLoadGeonamesCities:
             DatasetNotFoundError, match='GeoNames cities file not found'
         ):
             load_geonames_cities(missing)
+
+
+class TestKDTreeWorkers:
+    def test_follows_process_cpu_count(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(os, 'process_cpu_count', lambda: 3)
+        assert _kdtree_workers() == 3
+        monkeypatch.setattr(os, 'process_cpu_count', lambda: None)
+        assert _kdtree_workers() == 1
+
+    def test_queries_use_process_cpus_not_machine_cores(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[int] = []
+        real_query = KDTree.query
+
+        def spy(self: KDTree, *args: Any, **kwargs: Any) -> Any:
+            seen.append(kwargs.get('workers', 1))
+            return real_query(self, *args, **kwargs)
+
+        monkeypatch.setattr(KDTree, 'query', spy)
+        monkeypatch.setattr(os, 'process_cpu_count', lambda: 2)
+        rng = np.random.default_rng(0)
+        lat = rng.uniform(-60.0, 60.0, size=40)
+        lon = rng.uniform(-180.0, 180.0, size=40)
+        y = np.sin(np.radians(lat))
+        urban_rural_tags(lat, lon, lat[:5], lon[:5])
+        buffered_exclusion_mask(lat, lon, np.arange(30), np.arange(30, 40), 50.0)
+        idw_probe_score(lat, lon, y, k=5)
+        kriging_probe_score(lat, lon, y, k=5)
+        # 1 urban/rural + 1 buffer + 5 IDW folds + kriging variogram/weight queries
+        assert len(seen) > 7
+        assert set(seen) == {2}
 
 
 class TestUrbanRuralTags:
