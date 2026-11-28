@@ -277,7 +277,12 @@ class LocationEncoder(nn.Module, ABC):
             dtype=np.float32,
         )
         if first_stop == n:
-            return first
+            # Torch-backed batches borrow the output tensor's memory, which may be a
+            # strided view (e.g. an MRL slice) that pins the full-width tensor or
+            # aliases module state; only hand back arrays that own a compact buffer.
+            if first.flags.owndata and first.flags.c_contiguous:
+                return first
+            return first.copy()
 
         out = np.empty((n, first.shape[1]), dtype=np.float32)
         out[:first_stop] = first
