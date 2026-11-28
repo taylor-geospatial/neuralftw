@@ -5,9 +5,11 @@ import warnings
 
 import numpy as np
 import pytest
+import torch
 from sklearn.linear_model import Ridge
 from sklearn.metrics import accuracy_score, r2_score
 
+import neuralftw.probes.linear as linear_mod
 from neuralftw.probes.linear import (
     RIDGE_ALPHAS,
     chunked_penalty_weights,
@@ -164,6 +166,167 @@ class TestLinearProbeScore:
                 pred_c = ref_c.predict(x_te.astype(np.float64)).argmax(axis=1)
                 expected_c = accuracy_score(y_cls[test_mask], pred_c)
                 np.testing.assert_allclose(score_c, expected_c, rtol=0, atol=1e-6)
+
+    def test_dual_gram_n_less_than_d_matches_sklearn(self) -> None:
+        x, y_reg, y_cls = _make_regression_data(seed=13, n=30, d=64)
+        test_mask = np.zeros(len(x), dtype=np.bool_)
+        test_mask[24:] = True
+        weights = chunked_penalty_weights(x.shape[1], gamma=4.0, boundaries=(16, 32))
+
+        for standardize in (False, True):
+            for alpha in (0.1, 10.0, 1000.0):
+                score_r, _, oof_r = linear_probe_score(
+                    x,
+                    y_reg,
+                    task_type='regression',
+                    test_mask=test_mask,
+                    alphas=(alpha,),
+                    standardize=standardize,
+                    return_oof=True,
+                )
+                x_tr = x[~test_mask].astype(np.float32)
+                x_te = x[test_mask].astype(np.float32)
+                if standardize:
+                    mu = x_tr.mean(0, keepdims=True)
+                    sd = x_tr.std(0, ddof=1, keepdims=True)
+                    keep = sd > 1e-4
+                    s = np.where(keep, sd, 1.0)
+                    x_tr = ((x_tr - mu) / s) * keep
+                    x_te = ((x_te - mu) / s) * keep
+                ref_r = Ridge(alpha=alpha, fit_intercept=True).fit(
+                    x_tr.astype(np.float64), y_reg[~test_mask].astype(np.float32)
+                )
+                ref_pred = ref_r.predict(x_te.astype(np.float64))
+                tol = 1e-5 if standardize else 1e-9
+                np.testing.assert_allclose(
+                    oof_r[test_mask], ref_pred, rtol=tol, atol=tol
+                )
+                expected_r = r2_score(y_reg[test_mask].astype(np.float32), ref_pred)
+                np.testing.assert_allclose(score_r, expected_r, rtol=0, atol=tol)
+
+                score_c, _ = linear_probe_score(
+                    x,
+                    y_cls,
+                    task_type='classification',
+                    test_mask=test_mask,
+                    alphas=(alpha,),
+                    standardize=standardize,
+                )
+                onehot = np.eye(3, dtype=np.float32)[y_cls[~test_mask]]
+                ref_c = Ridge(alpha=alpha, fit_intercept=True).fit(
+                    x_tr.astype(np.float64), onehot
+                )
+                pred_c = ref_c.predict(x_te.astype(np.float64)).argmax(axis=1)
+                np.testing.assert_allclose(
+                    score_c, accuracy_score(y_cls[test_mask], pred_c), rtol=0, atol=1e-6
+                )
+
+        # Dual path with generalized penalty weights + multi-target + chunked nested CV
+        y_multi = np.stack([y_reg, -0.5 * y_reg + 10.0], axis=1)
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', UserWarning)
+            s_w, _, oof_w = linear_probe_score(
+                x,
+                y_multi,
+                task_type='regression',
+                test_mask=test_mask,
+                alphas=(10.0,),
+                penalty_weights=weights,
+                standardize=False,
+                return_oof=True,
+            )
+            s_ch, _ = chunked_probe_score(
+                x,
+                y_multi,
+                task_type='regression',
+                folds=3,
+                alphas=(1.0, 100.0),
+                gammas=(1.0, 10.0),
+                boundaries=(16, 32),
+            )
+            s_ch_c, _ = chunked_probe_score(
+                x,
+                y_cls,
+                task_type='classification',
+                folds=3,
+                alphas=(1.0, 100.0),
+                gammas=(1.0, 10.0),
+                boundaries=(16, 32),
+            )
+        scale = weights**-0.5
+        ref_w = Ridge(alpha=10.0, fit_intercept=True).fit(
+            x[~test_mask].astype(np.float32).astype(np.float64) * scale,
+            y_multi[~test_mask].astype(np.float32),
+        )
+        np.testing.assert_allclose(
+            oof_w[test_mask],
+            ref_w.predict(x[test_mask].astype(np.float32).astype(np.float64) * scale),
+            rtol=1e-9,
+            atol=1e-9,
+        )
+        assert isinstance(s_w, np.ndarray)
+        assert s_w.shape == (2,)
+        assert isinstance(s_ch, np.ndarray)
+        assert s_ch.shape == (2,)
+        assert isinstance(s_ch_c, float)
+
+    def test_dual_alpha_path_matches_sklearn_across_alpha_batches(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        x, y_reg, y_cls = _make_regression_data(seed=17, n=40, d=96)
+        n_tr = 30
+        alphas = (0.1, 1.0, 10.0, 100.0, 1000.0)
+        scale = chunked_penalty_weights(96, gamma=4.0, boundaries=(16, 32)) ** -0.5
+        x32 = x.astype(np.float32)
+        y_multi = np.stack([y_reg, -0.5 * y_reg + 10.0], axis=1).astype(np.float32)
+        onehot = np.eye(3, dtype=np.float32)[y_cls]
+
+        x64 = x32.astype(np.float64)
+        ref_r = np.empty((2, len(alphas), 2), dtype=np.float64)
+        ref_c = np.empty((2, len(alphas), 1), dtype=np.float64)
+        for pi, sc in enumerate((1.0, scale)):
+            x_tr, x_te = x64[:n_tr] * sc, x64[n_tr:] * sc
+            for ai, alpha in enumerate(alphas):
+                ridge = Ridge(alpha=alpha, fit_intercept=True)
+                pred_r = ridge.fit(x_tr, y_multi[:n_tr]).predict(x_te)
+                ref_r[pi, ai] = r2_score(
+                    y_multi[n_tr:], pred_r, multioutput='raw_values'
+                )
+                pred_c = ridge.fit(x_tr, onehot[:n_tr]).predict(x_te).argmax(axis=1)
+                ref_c[pi, ai, 0] = accuracy_score(y_cls[n_tr:], pred_c)
+
+        feats = torch.as_tensor(x32)
+        tr, te = torch.arange(n_tr), torch.arange(n_tr, len(x))
+        scales = [None, torch.as_tensor(scale, dtype=torch.float64)]
+        class_idx = torch.as_tensor(y_cls, dtype=torch.long)
+        # Default budget sweeps every alpha in one GEMM; 120 elements forces ragged
+        # batches of 2 (regression) and 1 (classification); 0 clamps to 1 per batch.
+        for elems in (linear_mod._ALPHA_BATCH_ELEMS, 120, 0):
+            monkeypatch.setattr(linear_mod, '_ALPHA_BATCH_ELEMS', elems)
+            got_r = linear_mod._eval_profiles_alpha_path(
+                feats,
+                torch.as_tensor(y_multi),
+                None,
+                tr,
+                te,
+                alphas,
+                scales,
+                'regression',
+                False,
+            )
+            got_c = linear_mod._eval_profiles_alpha_path(
+                feats,
+                torch.as_tensor(onehot),
+                class_idx,
+                tr,
+                te,
+                alphas,
+                scales,
+                'classification',
+                False,
+            )
+            np.testing.assert_allclose(got_r, ref_r, rtol=0, atol=1e-8)
+            np.testing.assert_allclose(got_c, ref_c, rtol=0, atol=1e-6)
 
     def test_multi_target_regression_penalty_weights_and_oof(self) -> None:
         x, y_reg, y_cls = _make_regression_data()

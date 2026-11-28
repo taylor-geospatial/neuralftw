@@ -21,6 +21,7 @@ RIDGE_ALPHAS: tuple[float, ...] = tuple(
 )
 MRL_BOUNDARIES: tuple[int, ...] = (64, 128, 256, 512, 1024, 2048)
 CHUNK_GAMMAS: tuple[float, ...] = (1.0, 3.0, 10.0, 100.0, 1000.0)
+_ALPHA_BATCH_ELEMS: int = 8 * 1024 * 1024
 
 
 def chunked_penalty_weights(
@@ -353,14 +354,14 @@ def _score_predictions(
     return np.array([acc], dtype=np.float64)
 
 
-def _centered_gram(
+def _centered_split(
     feats: Tensor,
     targets: Tensor,
     train_idx: Tensor,
     test_idx: Tensor,
     standardize: bool,
 ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
-    """Standardize and center on ``train_idx`` in float64; return Gram, RHS, x_te, y_mean."""
+    """Standardize and center a fold split in float64."""
     x_tr, x_te = feats[train_idx], feats[test_idx]
     if standardize:
         x_tr, x_te = _standardize_train_test(x_tr, x_te)
@@ -369,9 +370,36 @@ def _centered_gram(
     y_tr_d = targets[train_idx].double()
     x_mean = x_tr_d.mean(0, keepdim=True)
     y_mean = y_tr_d.mean(0, keepdim=True)
-    xc = x_tr_d - x_mean
-    xte_c = x_te_d - x_mean
-    return xc.T @ xc, xc.T @ (y_tr_d - y_mean), xte_c, y_mean
+    return x_tr_d - x_mean, y_tr_d - y_mean, x_te_d - x_mean, y_mean
+
+
+def _spectral_factors(
+    xc: Tensor,
+    yc: Tensor,
+    xte_c: Tensor,
+    scale: Tensor | None,
+    primal_gram: tuple[Tensor, Tensor] | None = None,
+) -> tuple[Tensor, Tensor, Tensor]:
+    """Return ``(evals, proj, xte_v)`` via primal (``N >= D``) or dual (``N < D``) Gram."""
+    if primal_gram is not None:
+        gram, rhs = primal_gram
+        if scale is None:
+            g_p, rhs_p, xte_p = gram, rhs, xte_c
+        else:
+            g_p = scale[:, None] * gram * scale[None, :]
+            rhs_p = scale[:, None] * rhs
+            xte_p = xte_c * scale[None, :]
+        evals, evecs = torch.linalg.eigh(g_p)
+        evals = evals.clamp_min(0.0)
+        return evals, evecs.T @ rhs_p, xte_p @ evecs
+    if scale is None:
+        x_s, xte_s = xc, xte_c
+    else:
+        x_s = xc * scale[None, :]
+        xte_s = xte_c * scale[None, :]
+    evals, evecs = torch.linalg.eigh(x_s @ x_s.T)
+    evals = evals.clamp_min(0.0)
+    return evals, evecs.T @ yc, (xte_s @ x_s.T) @ evecs
 
 
 def _eval_profiles_alpha_path(
@@ -385,29 +413,50 @@ def _eval_profiles_alpha_path(
     task_type: str,
     standardize: bool,
 ) -> NDArray[np.float64]:
-    """Score all ``(profile, alpha)`` pairs from one centered float64 Gram matrix."""
-    gram, rhs, xte_c, y_mean = _centered_gram(
+    """Score all ``(profile, alpha)`` pairs on-device from one centered float64 split."""
+    xc, yc, xte_c, y_mean = _centered_split(
         feats, targets, train_idx, test_idx, standardize
     )
-    n_targets = targets.shape[1] if task_type == 'regression' else 1
-    out = np.empty((len(scales), len(alphas), n_targets), dtype=np.float64)
-    y_te = targets[test_idx]
+    primal_gram = (xc.T @ xc, xc.T @ yc) if xc.shape[0] >= xc.shape[1] else None
+
+    n_alphas = len(alphas)
+    n_te = int(xte_c.shape[0])
+    t_cols = int(targets.shape[1])
+    n_targets = t_cols if task_type == 'regression' else 1
+    alphas_t = torch.tensor(alphas, dtype=torch.float64, device=feats.device)
+    scores_t = torch.empty(
+        (len(scales), n_alphas, n_targets), dtype=torch.float64, device=feats.device
+    )
+    y_te_d = targets[test_idx].double() if task_type == 'regression' else None
+    ss_tot = (
+        ((y_te_d - y_te_d.mean(dim=0, keepdim=True)) ** 2).sum(dim=0).clamp_min(1e-12)
+        if y_te_d is not None
+        else None
+    )
     c_te = class_idx[test_idx] if class_idx is not None else None
+    # Spectrum size: D on the primal path, N_tr on the dual path. The batched
+    # ``weights`` (rank, T * n_b) can outgrow ``pred`` (n_te, T, n_b), so budget both.
+    rank = int(xc.shape[1] if primal_gram is not None else xc.shape[0])
+    step = max(1, min(n_alphas, _ALPHA_BATCH_ELEMS // max(1, max(n_te, rank) * t_cols)))
+
     for pi, scale in enumerate(scales):
-        if scale is None:
-            g_p, rhs_p, xte_p = gram, rhs, xte_c
-        else:
-            g_p = scale[:, None] * gram * scale[None, :]
-            rhs_p = scale[:, None] * rhs
-            xte_p = xte_c * scale[None, :]
-        evals, evecs = torch.linalg.eigh(g_p)
-        evals = evals.clamp_min(0.0)
-        proj = evecs.T @ rhs_p
-        xte_v = xte_p @ evecs
-        for ai, alpha in enumerate(alphas):
-            pred = xte_v @ (proj / (evals[:, None] + alpha)) + y_mean
-            out[pi, ai] = _score_predictions(pred, y_te, c_te, task_type)
-    return out
+        evals, proj, xte_v = _spectral_factors(xc, yc, xte_c, scale, primal_gram)
+        for a0 in range(0, n_alphas, step):
+            a1 = min(a0 + step, n_alphas)
+            n_b = a1 - a0
+            inv = 1.0 / (evals[:, None] + alphas_t[None, a0:a1])
+            weights = (proj[:, :, None] * inv[:, None, :]).reshape(rank, t_cols * n_b)
+            pred = (xte_v @ weights).reshape(n_te, t_cols, n_b) + y_mean[:, :, None]
+            if task_type == 'regression':
+                assert y_te_d is not None
+                assert ss_tot is not None
+                ss_res = ((y_te_d[:, :, None] - pred) ** 2).sum(dim=0)
+                scores_t[pi, a0:a1] = (1.0 - ss_res / ss_tot[:, None]).T
+            else:
+                assert c_te is not None
+                acc = (pred.argmax(dim=1) == c_te[:, None]).float().mean(dim=0)
+                scores_t[pi, a0:a1, 0] = acc.double()
+    return scores_t.cpu().numpy()
 
 
 def _predict_selected(
@@ -423,44 +472,30 @@ def _predict_selected(
     standardize: bool,
 ) -> Tensor:
     """Refit on ``train_idx`` for each selected ``(profile, alpha)`` and predict ``test_idx``."""
-    gram, rhs, xte_c, y_mean = _centered_gram(
+    xc, yc, xte_c, y_mean = _centered_split(
         feats, targets, train_idx, test_idx, standardize
     )
+    primal_gram = (xc.T @ xc, xc.T @ yc) if xc.shape[0] >= xc.shape[1] else None
     n_test = int(test_idx.shape[0])
     if task_type == 'classification':
         pi = int(chosen_pi[0])
         ai = int(chosen_ai[0])
-        scale = scales[pi]
-        if scale is None:
-            g_p, rhs_p, xte_p = gram, rhs, xte_c
-        else:
-            g_p = scale[:, None] * gram * scale[None, :]
-            rhs_p = scale[:, None] * rhs
-            xte_p = xte_c * scale[None, :]
-        evals, evecs = torch.linalg.eigh(g_p)
-        evals = evals.clamp_min(0.0)
-        proj = evecs.T @ rhs_p
-        return (xte_p @ evecs) @ (proj / (evals[:, None] + alphas[ai])) + y_mean
+        evals, proj, xte_v = _spectral_factors(xc, yc, xte_c, scales[pi], primal_gram)
+        return xte_v @ (proj / (evals[:, None] + alphas[ai])) + y_mean
 
     pred = torch.empty(
         (n_test, targets.shape[1]), dtype=torch.float64, device=feats.device
     )
     for pi in np.unique(chosen_pi):
         cols = np.flatnonzero(chosen_pi == pi)
-        scale = scales[int(pi)]
-        if scale is None:
-            g_p, rhs_p, xte_p = gram, rhs[:, cols], xte_c
-        else:
-            g_p = scale[:, None] * gram * scale[None, :]
-            rhs_p = scale[:, None] * rhs[:, cols]
-            xte_p = xte_c * scale[None, :]
-        evals, evecs = torch.linalg.eigh(g_p)
-        evals = evals.clamp_min(0.0)
-        proj = evecs.T @ rhs_p
-        xte_v = xte_p @ evecs
+        sub_gram = (
+            None if primal_gram is None else (primal_gram[0], primal_gram[1][:, cols])
+        )
+        evals, proj, xte_v = _spectral_factors(
+            xc, yc[:, cols], xte_c, scales[int(pi)], sub_gram
+        )
         for ai in np.unique(chosen_ai[cols]):
-            local_mask = chosen_ai[cols] == ai
-            local_idx = np.flatnonzero(local_mask)
+            local_idx = np.flatnonzero(chosen_ai[cols] == ai)
             orig_cols = cols[local_idx]
             pred[:, orig_cols] = (
                 xte_v @ (proj[:, local_idx] / (evals[:, None] + alphas[int(ai)]))
