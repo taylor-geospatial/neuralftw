@@ -202,7 +202,7 @@ def urban_rural_tags(
         return np.empty(0, dtype=np.int64)
 
     tree = KDTree(_unit_xyz(c_lat, c_lon))
-    chord, _ = tree.query(_unit_xyz(lat_arr, lon_arr))
+    chord, _ = tree.query(_unit_xyz(lat_arr, lon_arr), workers=-1)
     dist_km = _chord_to_km(np.asarray(chord, dtype=np.float64))
     return np.where(dist_km <= urban_km, 0, np.where(dist_km > rural_km, 1, -1)).astype(
         np.int64
@@ -244,7 +244,7 @@ def buffered_exclusion_mask(
         return np.ones(tr.size, dtype=np.bool_)
     xyz_tr = _unit_xyz(lat_arr[tr], lon_arr[tr])
     xyz_te = _unit_xyz(lat_arr[te], lon_arr[te])
-    chord, _ = KDTree(xyz_te).query(xyz_tr)
+    chord, _ = KDTree(xyz_te).query(xyz_tr, workers=-1)
     dist_km = _chord_to_km(np.asarray(chord, dtype=np.float64))
     return np.asarray(dist_km >= radius_km, dtype=np.bool_)
 
