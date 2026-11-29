@@ -1072,6 +1072,62 @@
         },
       ];
 
+      const MODEL_DISPLAY_NAMES = {
+        aef: 'AlphaEarth',
+        climplicit: 'Climplicit',
+        'csp-fmow': 'CSP (fMoW)',
+        'csp-inat': 'CSP (iNat)',
+        gair: 'GAIR',
+        geoclip: 'GeoCLIP',
+        geoclosp: 'GeoCLOSP',
+        gtloc: 'GT-Loc',
+        hydroloc: 'HydroLoc',
+        idw: 'IDW',
+        kriging: 'Kriging',
+        'le-sinr': 'LE-SINR',
+        mind: 'MIND',
+        'mind-3072': 'MIND-Full',
+        'mind-head': 'MIND-Head',
+        nerf: 'NeRF',
+        osmgraphclip: 'OSMGraphCLIP (MS-L40)',
+        'osmgraphclip-a-l10': 'OSMGraphCLIP (A-L10)',
+        'osmgraphclip-a-l40': 'OSMGraphCLIP (A-L40)',
+        'osmgraphclip-ms-l10': 'OSMGraphCLIP (MS-L10)',
+        rff3072: 'RFF-3072',
+        satclip: 'SatCLIP (ViT-16 L40)',
+        'satclip-resnet18-l10': 'SatCLIP (ResNet-18 L10)',
+        'satclip-resnet18-l40': 'SatCLIP (ResNet-18 L40)',
+        'satclip-resnet50-l10': 'SatCLIP (ResNet-50 L10)',
+        'satclip-resnet50-l40': 'SatCLIP (ResNet-50 L40)',
+        'satclip-vit16-l10': 'SatCLIP (ViT-16 L10)',
+        sh40: 'SH-40',
+        sincos: 'SinCos',
+        sinr: 'SINR',
+        sled: 'SLED',
+        'sled-s2': 'SLED-S2',
+        'spherical-harmonics': 'SH-3',
+        taxabind: 'TaxaBind',
+        terranova: 'TerraNova',
+        'terranova-st': 'TerraNova-ST',
+        tessera: 'TESSERA',
+        tte: 'TTE',
+        xyz: 'XYZ',
+      };
+
+      const METHOD_DISPLAY_OVERRIDES = {
+        'mind-3072::chunked': 'MIND+CP',
+        'hydroloc::chunked': 'HydroLoc+CP',
+        'rff3072::chunked': 'RFF-3072+CP',
+      };
+
+      function formatModelName(modelName, method) {
+        if (method) {
+          const override = METHOD_DISPLAY_OVERRIDES[`${modelName}::${method}`];
+          if (override) return override;
+        }
+        return MODEL_DISPLAY_NAMES[modelName] || modelName;
+      }
+
       // --- State ---
       const state = {
         rawRows: [],
@@ -1396,6 +1452,7 @@
           const res = state.resolutionByModel.get(e.model_name) || null;
           rows.push({
             model_name: e.model_name,
+            display_name: formatModelName(e.model_name, e.method),
             method: e.method,
             feature_dim: e.feature_dim,
             halfSillKm: res ? res.half_sill_km : null,
@@ -1560,7 +1617,8 @@
         }
         if (state.search) {
           const q = state.search.toLowerCase();
-          const hay = `${row.model_name} ${row.method}`.toLowerCase();
+          const disp = row.display_name || formatModelName(row.model_name, row.method);
+          const hay = `${disp} ${row.model_name} ${row.method}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -1726,8 +1784,8 @@
         const { col, dir } = state.macroSort;
         const mult = dir === 'asc' ? 1 : -1;
         filtered.sort((a, b) => {
-          const va = a[col];
-          const vb = b[col];
+          const va = col === 'model_name' ? a.display_name : a[col];
+          const vb = col === 'model_name' ? b.display_name : b[col];
           if (typeof va === 'string' || typeof vb === 'string') {
             return mult * String(va || '').localeCompare(String(vb || ''));
           }
@@ -1777,7 +1835,7 @@
                 #${dispRank}
                 <span class="mean-rank-sub" title="Mean rank across ${r.nDatasets} dataset(s)">${r.meanRank.toFixed(2)}</span>
               </td>
-              <td class="left"><span class="model-name">${escapeHtml(r.model_name)}</span></td>
+              <td class="left"><span class="model-name" title="${escapeHtml(r.model_name)}">${escapeHtml(r.display_name)}</span></td>
               <td class="left"><span class="method-badge ${methodBadgeClass(r.method)}">${escapeHtml(r.method)}</span></td>
               <td class="${r.feature_dim ? '' : 'muted'}">${fmtDim(r.feature_dim)}</td>
               <td class="${r.halfSillKm !== null ? '' : 'muted'}"${hsTip ? ` title="${escapeHtml(hsTip)}"` : ''}>${fmtHalfSill(r.halfSillKm)}</td>
@@ -1844,6 +1902,7 @@
           if (!e) {
             e = {
               model_name: r.model_name,
+              display_name: formatModelName(r.model_name, r.method),
               method: r.method,
               feature_dim: r.feature_dim,
               scores: {},
@@ -1867,8 +1926,11 @@
         const { col, dir } = state.datasetSort;
         const mult = dir === 'asc' ? 1 : -1;
         entries.sort((a, b) => {
-          if (col === 'model_name' || col === 'method') {
-            return mult * String(a[col]).localeCompare(String(b[col]));
+          if (col === 'model_name') {
+            return mult * String(a.display_name).localeCompare(String(b.display_name));
+          }
+          if (col === 'method') {
+            return mult * String(a.method).localeCompare(String(b.method));
           }
           if (col === 'feature_dim') {
             return mult * (a.feature_dim - b.feature_dim);
@@ -1958,7 +2020,7 @@
 
             return `<tr>
               <td class="left rank-cell ${rankCls}">#${rank}</td>
-              <td class="left"><span class="model-name">${escapeHtml(e.model_name)}</span></td>
+              <td class="left"><span class="model-name" title="${escapeHtml(e.model_name)}">${escapeHtml(e.display_name)}</span></td>
               <td class="left"><span class="method-badge ${methodBadgeClass(e.method)}">${escapeHtml(e.method)}</span></td>
               <td class="${e.feature_dim ? '' : 'muted'}">${fmtDim(e.feature_dim)}</td>
               ${splitCells}

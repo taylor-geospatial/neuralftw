@@ -14,6 +14,73 @@ _REQUIRED_SCORE_COLS: frozenset[str] = frozenset(
     {'model_name', 'dataset', 'metric_name', 'metric_value'}
 )
 
+MODEL_DISPLAY_NAMES: dict[str, str] = {
+    'aef': 'AlphaEarth',
+    'climplicit': 'Climplicit',
+    'csp-fmow': 'CSP (fMoW)',
+    'csp-inat': 'CSP (iNat)',
+    'gair': 'GAIR',
+    'geoclip': 'GeoCLIP',
+    'geoclosp': 'GeoCLOSP',
+    'gtloc': 'GT-Loc',
+    'hydroloc': 'HydroLoc',
+    'idw': 'IDW',
+    'kriging': 'Kriging',
+    'le-sinr': 'LE-SINR',
+    'mind': 'MIND',
+    'mind-3072': 'MIND-Full',
+    'mind-head': 'MIND-Head',
+    'nerf': 'NeRF',
+    'osmgraphclip': 'OSMGraphCLIP (MS-L40)',
+    'osmgraphclip-a-l10': 'OSMGraphCLIP (A-L10)',
+    'osmgraphclip-a-l40': 'OSMGraphCLIP (A-L40)',
+    'osmgraphclip-ms-l10': 'OSMGraphCLIP (MS-L10)',
+    'rff3072': 'RFF-3072',
+    'satclip': 'SatCLIP (ViT-16 L40)',
+    'satclip-resnet18-l10': 'SatCLIP (ResNet-18 L10)',
+    'satclip-resnet18-l40': 'SatCLIP (ResNet-18 L40)',
+    'satclip-resnet50-l10': 'SatCLIP (ResNet-50 L10)',
+    'satclip-resnet50-l40': 'SatCLIP (ResNet-50 L40)',
+    'satclip-vit16-l10': 'SatCLIP (ViT-16 L10)',
+    'sh40': 'SH-40',
+    'sincos': 'SinCos',
+    'sinr': 'SINR',
+    'sled': 'SLED',
+    'sled-s2': 'SLED-S2',
+    'spherical-harmonics': 'SH-3',
+    'taxabind': 'TaxaBind',
+    'terranova': 'TerraNova',
+    'terranova-st': 'TerraNova-ST',
+    'tessera': 'TESSERA',
+    'tte': 'TTE',
+    'xyz': 'XYZ',
+}
+
+METHOD_DISPLAY_OVERRIDES: dict[tuple[str, str], str] = {
+    ('mind-3072', 'chunked'): 'MIND+CP',
+    ('hydroloc', 'chunked'): 'HydroLoc+CP',
+    ('rff3072', 'chunked'): 'RFF-3072+CP',
+}
+
+
+def format_model_name(model_name: str, method: str | None = None) -> str:
+    """Return the canonical paper display name for a model preset and probe method.
+
+    Unrecognized custom preset names are returned unchanged.
+
+    Args:
+        model_name: Preset slug (e.g. ``'mind-3072'``, ``'geoclip'``).
+        method: Optional probe method label (e.g. ``'linear'``, ``'chunked'``).
+
+    Returns:
+        Human-readable model display name (e.g. ``'MIND-Full'`` or ``'MIND+CP'``).
+    """
+    if method is not None:
+        override = METHOD_DISPLAY_OVERRIDES.get((model_name, method))
+        if override is not None:
+            return override
+    return MODEL_DISPLAY_NAMES.get(model_name, model_name)
+
 
 def bench_scores(df: pd.DataFrame) -> pd.DataFrame:
     """Collapse per-task results to one score per ``(model_name, dataset)``.
@@ -89,7 +156,11 @@ def leaderboard(scores: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def summarize_results(
-    csv_path: Path, *, method: str = 'linear', split: str | None = None
+    csv_path: Path,
+    *,
+    method: str = 'linear',
+    split: str | None = None,
+    display_names: bool = True,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Read a CoordBench results CSV and build rank and metric leaderboards.
 
@@ -99,6 +170,8 @@ def summarize_results(
             such as ``'knn'`` matching ``'knn5'``).
         split: Optional split view (e.g. ``'random'`` or ``'spatial'``). When set,
             rows with ``split == 'official'`` are also included.
+        display_names: Whether to map preset slugs to canonical paper display names
+            (e.g. ``'mind-3072'`` -> ``'MIND-Full'`` or ``'MIND+CP'``).
 
     Returns:
         Tuple ``(ranks, metrics)`` DataFrames from :func:`leaderboard`.
@@ -126,7 +199,21 @@ def summarize_results(
                 f'No rows for method={method!r}, split={split!r} in {filepath!r}.'
             )
 
+    if display_names and 'model_name' in filtered.columns:
+        filtered = filtered.copy()
+        filtered['model_name'] = [
+            format_model_name(str(name), str(m))
+            for name, m in zip(filtered['model_name'], filtered['method'], strict=True)
+        ]
+
     return leaderboard(bench_scores(filtered))
 
 
-__all__ = ('bench_scores', 'leaderboard', 'summarize_results')
+__all__ = (
+    'METHOD_DISPLAY_OVERRIDES',
+    'MODEL_DISPLAY_NAMES',
+    'bench_scores',
+    'format_model_name',
+    'leaderboard',
+    'summarize_results',
+)

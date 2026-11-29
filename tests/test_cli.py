@@ -260,7 +260,7 @@ class TestCLICoordAndDryRun:
         lb_out = capsys.readouterr().out
         assert 'Mean Rank' in lb_out
         assert 'Mean Score' in lb_out
-        assert 'sincos' in lb_out
+        assert 'SinCos' in lb_out
 
     def test_cli_errors_and_rejected_legacy_overrides(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]

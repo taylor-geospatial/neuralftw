@@ -7,10 +7,14 @@ import pandas as pd
 import pytest
 
 from neuralftw.coordbench.leaderboard import (
+    METHOD_DISPLAY_OVERRIDES,
+    MODEL_DISPLAY_NAMES,
     bench_scores,
+    format_model_name,
     leaderboard,
     summarize_results,
 )
+from neuralftw.models.registry import list_models
 
 
 class TestLeaderboard:
@@ -121,3 +125,55 @@ class TestLeaderboard:
         ).to_csv(no_split, index=False)
         with pytest.raises(ValueError, match="Missing required column 'split'"):
             summarize_results(no_split, method='linear', split='random')
+
+    def test_format_model_name_and_display_names(self, tmp_path: Path) -> None:
+        # Every packaged model preset has a canonical display name
+        missing = [m for m in list_models() if m not in MODEL_DISPLAY_NAMES]
+        assert missing == []
+
+        assert format_model_name('mind-3072') == 'MIND-Full'
+        assert format_model_name('mind-3072', 'linear') == 'MIND-Full'
+        assert format_model_name('mind-3072', 'chunked') == 'MIND+CP'
+        assert format_model_name('hydroloc', 'chunked') == 'HydroLoc+CP'
+        assert format_model_name('rff3072', 'chunked') == 'RFF-3072+CP'
+        assert format_model_name('geoclip', 'linear') == 'GeoCLIP'
+        assert format_model_name('custom-encoder') == 'custom-encoder'
+        assert format_model_name('custom-encoder', 'chunked') == 'custom-encoder'
+        assert ('mind-3072', 'chunked') in METHOD_DISPLAY_OVERRIDES
+
+        csv_path = tmp_path / 'display.csv'
+        pd.DataFrame(
+            [
+                ('mind-3072', 'country', 'random', 'linear', 'accuracy', 0.9),
+                ('geoclip', 'country', 'random', 'linear', 'accuracy', 0.8),
+                ('mind-3072', 'country', 'random', 'chunked', 'accuracy', 0.95),
+            ],
+            columns=[
+                'model_name',
+                'dataset',
+                'split',
+                'method',
+                'metric_name',
+                'metric_value',
+            ],
+        ).to_csv(csv_path, index=False)
+
+        ranks_disp, _ = summarize_results(csv_path, method='linear', split='random')
+        assert list(ranks_disp.index) == ['MIND-Full', 'GeoCLIP']
+
+        ranks_chunked, _ = summarize_results(csv_path, method='chunked', split='random')
+        assert list(ranks_chunked.index) == ['MIND+CP']
+
+        ranks_raw, _ = summarize_results(
+            csv_path, method='linear', split='random', display_names=False
+        )
+        assert list(ranks_raw.index) == ['mind-3072', 'geoclip']
+
+        # Missing 'model_name' column still delegates cleanly to bench_scores error
+        no_model = tmp_path / 'no_model.csv'
+        pd.DataFrame(
+            [('country', 'random', 'linear', 'accuracy', 0.8)],
+            columns=['dataset', 'split', 'method', 'metric_name', 'metric_value'],
+        ).to_csv(no_model, index=False)
+        with pytest.raises(ValueError, match='Missing required columns'):
+            summarize_results(no_model, method='linear', split='random')
