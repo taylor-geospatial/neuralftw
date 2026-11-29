@@ -1,5 +1,6 @@
 # NeuralFTW
 
+[![PyPI](https://img.shields.io/pypi/v/neuralftw.svg)](https://pypi.org/project/neuralftw/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/taylor-geospatial/neuralftw/blob/main/LICENSE)
 [![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-blue.svg)](https://www.python.org/downloads/)
 [![Leaderboard](https://img.shields.io/badge/CoordBench-Leaderboard-0ea5e9.svg)](https://research.taylorgeospatial.org/neuralftw/)
@@ -7,11 +8,12 @@
 
 **NeuralFTW** is a pure-PyTorch library for geographic Implicit Neural Representations (INRs), coordinate encoders, embedding raster products, and **CoordBench** downstream evaluation.
 
-Every encoder in NeuralFTW implements a single `torch.nn.Module` contract (`LocationEncoder`), loads stripped `safetensors` checkpoints with zero third-party wrapper dependencies (`rshf`, `geoclip`, `transformers`, or runtime `git clone`s are not required), and evaluates cleanly across random, regional block-CV, buffered-exclusion, and urban/rural splits.
+Every encoder in NeuralFTW implements a single `torch.nn.Module` contract (`LocationEncoder`), loads stripped `safetensors` checkpoints with zero third-party wrapper dependencies (`rshf`, `geoclip`, `transformers`, or runtime `git clone`s are not required), and evaluates cleanly across random, multi-scale spatial block-CV (`1°–40°`), official, and urban/rural splits.
 
-- **CoordBench Leaderboard**: https://research.taylorgeospatial.org/neuralftw/
+- **Interactive CoordBench Leaderboard**: https://research.taylorgeospatial.org/neuralftw/
 - **Live Browser WebGPU Demo**: https://research.taylorgeospatial.org/neuralftw/demo.html
 - **Model Zoo (Safetensors + ONNX FP32/FP16/INT8/INT4)**: https://huggingface.co/taylor-geospatial/neuralftw-zoo
+- **CoordBench Dataset (60 Benchmarks, 40 Parquet Tables)**: https://huggingface.co/datasets/taylor-geospatial/CoordBench
 
 ## Installation
 
@@ -253,15 +255,33 @@ neuralftw coord \
 # Run encoder-free spatial interpolation baselines (IDW or Ordinary/Indicator Kriging)
 neuralftw coord --model kriging --methods kriging --datasets air_temp --split spatial --cell-deg 10
 
-# Summarize results CSV into per-family and macro rankings
-neuralftw leaderboard results/coordbench_results.csv --method linear --split spatial
+# Summarize results CSV into per-family and macro rankings (with canonical paper display names)
+neuralftw leaderboard results/coordbench_results.csv --method linear --split spatial --cls-metric balanced_accuracy
 ```
 
 ## Benchmarks & Analysis
 
-- **CoordBench Leaderboard**: [interactive leaderboard](https://research.taylorgeospatial.org/neuralftw/) backed by [`results/coordbench_results.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/coordbench_results.csv).
+- **Interactive CoordBench Leaderboard**: [research.taylorgeospatial.org/neuralftw](https://research.taylorgeospatial.org/neuralftw/) — backed by [`results/coordbench_results.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/coordbench_results.csv) (**31,480 rows**: **60 datasets × 40 configs** across 35 INR/analytic encoders, `+CP` chunked ridge variants, and `IDW` / `Kriging` baselines over **12 splits**: `Random`, `Spatial 1° / 2° / 5° / 10° / 20° / 40°`, `Official`, and 4 `Urban/Rural` stratified & cross-domain holdout splits).
+  - Includes 5 interactive views (**Macro**, **Spatial Decay**, **Distribution Shift**, **Domain & Scale**, **Per-Dataset**) and a live classification metric switcher (**Balanced Accuracy** default, **Accuracy**, **Macro F1**, **Cohen's κ**).
 - **Implicit Spatial Resolution & Intrinsic Dimension**: half-sill distances, suggested sampling grids, and `torchid` intrinsic dimensionality across 35 encoders in [`docs/IMPLICIT_RESOLUTION.md`](https://github.com/taylor-geospatial/neuralftw/blob/main/docs/IMPLICIT_RESOLUTION.md) ([`implicit_resolution.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/implicit_resolution.csv), [`intrinsic_dim.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/intrinsic_dim.csv)).
 - **ONNX Quantization**: FP32, mixed-FP16, weight-only INT8/INT4, and browser WebGPU benchmarks in [`docs/QUANTIZATION.md`](https://github.com/taylor-geospatial/neuralftw/blob/main/docs/QUANTIZATION.md).
+
+### CoordBench Highlights (54 Matched Datasets, Spatial Block Sweep `0° → 40°`)
+
+Mean macro score across the 54 non-official datasets (`R²` floored at `-1.0` for regression, **Balanced Accuracy** for classification):
+
+| Model | Random (0°) | 1° | 2° | 5° | 10° | 20° | 40° | Rank @ 0° | Rank @ 40° |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **MIND+CP** | 0.589 | **0.514** | **0.484** | **0.423** | **0.381** | **0.331** | **0.282** | **3.88** | **6.59** |
+| **MIND** | 0.460 | 0.437 | 0.406 | 0.365 | 0.333 | 0.288 | 0.258 | 22.28 | 9.59 |
+| **GeoCLIP** | 0.484 | 0.443 | 0.411 | 0.359 | 0.319 | 0.275 | 0.254 | 19.69 | 9.79 |
+| **GT-Loc** | 0.488 | 0.447 | 0.406 | 0.361 | 0.316 | 0.261 | 0.245 | 19.94 | 10.88 |
+| **MIND-Full** | 0.587 | 0.508 | 0.472 | 0.392 | 0.329 | 0.248 | 0.172 | 4.79 | 11.74 |
+| **RFF-3072** | 0.550 | 0.470 | 0.425 | 0.325 | 0.280 | 0.215 | 0.086 | 8.19 | 19.35 |
+| **Kriging** | **0.610** | 0.498 | 0.453 | 0.329 | 0.255 | 0.182 | 0.071 | 4.02 | 18.92 |
+| **IDW** | 0.597 | 0.478 | 0.431 | 0.310 | 0.261 | 0.185 | 0.079 | 4.30 | 19.47 |
+
+Classical geostatistical baselines (**Kriging**, **IDW**) and untrained high-frequency Fourier features (**RFF-3072**) excel under i.i.d. random splits, but semantic pretrained location encoders (**MIND+CP**, **MIND**, **GeoCLIP**, **GT-Loc**) dominate as soon as spatial blocks are held out (`1°–40°`). See the [live leaderboard](https://research.taylorgeospatial.org/neuralftw/) for all 40 configs, all 60 datasets (including official SustainBench splits), and urban/rural holdouts.
 
 ## License
 
