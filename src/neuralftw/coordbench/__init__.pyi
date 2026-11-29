@@ -40,6 +40,7 @@ from .datasets import (
 from .leaderboard import (
     METHOD_DISPLAY_OVERRIDES,
     MODEL_DISPLAY_NAMES,
+    VALID_CLS_METRICS,
     bench_scores,
     format_model_name,
     leaderboard,
@@ -77,6 +78,7 @@ __all__: tuple[str, ...] = (
     'USAVARS_LABELS',
     'USAVARS_LOG_LABELS',
     'USAVARS_NODATA',
+    'VALID_CLS_METRICS',
     'VALID_METHODS',
     'VALID_SPLITS',
     'CoordBenchmark',

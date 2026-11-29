@@ -14,6 +14,13 @@ _REQUIRED_SCORE_COLS: frozenset[str] = frozenset(
     {'model_name', 'dataset', 'metric_name', 'metric_value'}
 )
 
+VALID_CLS_METRICS: tuple[str, ...] = (
+    'accuracy',
+    'balanced_accuracy',
+    'macro_f1',
+    'cohen_kappa',
+)
+
 MODEL_DISPLAY_NAMES: dict[str, str] = {
     'aef': 'AlphaEarth',
     'climplicit': 'Climplicit',
@@ -82,7 +89,7 @@ def format_model_name(model_name: str, method: str | None = None) -> str:
     return MODEL_DISPLAY_NAMES.get(model_name, model_name)
 
 
-def bench_scores(df: pd.DataFrame) -> pd.DataFrame:
+def bench_scores(df: pd.DataFrame, *, cls_metric: str = 'accuracy') -> pd.DataFrame:
     """Collapse per-task results to one score per ``(model_name, dataset)``.
 
     Floors regression :math:`R^2` metrics (``metric_name == 'r2'``) at
@@ -92,18 +99,35 @@ def bench_scores(df: pd.DataFrame) -> pd.DataFrame:
     Args:
         df: Result table with columns ``model_name``, ``dataset``, ``metric_name``,
             and ``metric_value``.
+        cls_metric: Classification metric column to aggregate for classification
+            rows (one of :data:`VALID_CLS_METRICS`; defaults to ``'accuracy'``).
 
     Returns:
         Aggregated DataFrame with columns ``model_name``, ``dataset``, ``score``, and
         ``family``.
 
     Raises:
-        ValueError: If required columns are missing from *df*.
+        ValueError: If *cls_metric* is invalid or required columns are missing.
     """
+    if cls_metric not in VALID_CLS_METRICS:
+        raise ValueError(
+            f'Invalid cls_metric {cls_metric!r}; expected one of {VALID_CLS_METRICS}.'
+        )
     missing = sorted(_REQUIRED_SCORE_COLS - set(df.columns))
     if missing:
         raise ValueError(f'Missing required columns: {missing}.')
     copied = df.copy()
+    if cls_metric != 'accuracy':
+        is_cls = copied['metric_name'] == 'accuracy'
+        if is_cls.any():
+            if cls_metric not in copied.columns:
+                raise ValueError(
+                    f'Missing classification metric column {cls_metric!r}.'
+                )
+            alt_vals = copied.loc[is_cls, cls_metric]
+            copied.loc[is_cls, 'metric_value'] = alt_vals.where(
+                alt_vals.notna(), copied.loc[is_cls, 'metric_value']
+            )
     is_r2 = copied['metric_name'] == 'r2'
     copied.loc[is_r2, 'metric_value'] = copied.loc[is_r2, 'metric_value'].clip(
         lower=R2_FLOOR
@@ -161,6 +185,7 @@ def summarize_results(
     method: str = 'linear',
     split: str | None = None,
     display_names: bool = True,
+    cls_metric: str = 'accuracy',
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Read a CoordBench results CSV and build rank and metric leaderboards.
 
@@ -172,6 +197,8 @@ def summarize_results(
             rows with ``split == 'official'`` are also included.
         display_names: Whether to map preset slugs to canonical paper display names
             (e.g. ``'mind-3072'`` -> ``'MIND-Full'`` or ``'MIND+CP'``).
+        cls_metric: Classification metric column to aggregate for classification
+            rows (one of :data:`VALID_CLS_METRICS`; defaults to ``'accuracy'``).
 
     Returns:
         Tuple ``(ranks, metrics)`` DataFrames from :func:`leaderboard`.
@@ -206,12 +233,13 @@ def summarize_results(
             for name, m in zip(filtered['model_name'], filtered['method'], strict=True)
         ]
 
-    return leaderboard(bench_scores(filtered))
+    return leaderboard(bench_scores(filtered, cls_metric=cls_metric))
 
 
 __all__ = (
     'METHOD_DISPLAY_OVERRIDES',
     'MODEL_DISPLAY_NAMES',
+    'VALID_CLS_METRICS',
     'bench_scores',
     'format_model_name',
     'leaderboard',

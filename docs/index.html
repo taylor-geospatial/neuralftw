@@ -1375,9 +1375,9 @@
               <th data-sort="feature_dim">Dim <span class="sort-arrow"></span></th>
               <th data-sort="halfSillKm" title="Implicit spatial resolution (half-sill characteristic distance from empirical semivariogram)">Half-Sill <span class="sort-arrow"></span><span class="th-sub">km</span></th>
               <th data-sort="overallReg">Overall Reg R&sup2; <span class="sort-arrow"></span><span class="th-sub" id="th-reg-n"></span></th>
-              <th data-sort="overallCls">Overall Cls Acc <span class="sort-arrow"></span><span class="th-sub" id="th-cls-n"></span></th>
+              <th data-sort="overallCls"><span id="th-cls-label">Overall Cls Bal Acc</span> <span class="sort-arrow"></span><span class="th-sub" id="th-cls-n"></span></th>
               <th data-sort="envScore">Env R&sup2; <span class="sort-arrow"></span><span class="th-sub" id="th-env-n"></span></th>
-              <th data-sort="landScore">Land Acc <span class="sort-arrow"></span><span class="th-sub" id="th-land-n"></span></th>
+              <th data-sort="landScore"><span id="th-land-label">Land Bal Acc</span> <span class="sort-arrow"></span><span class="th-sub" id="th-land-n"></span></th>
               <th data-sort="socioScore">Socio R&sup2; <span class="sort-arrow"></span><span class="th-sub" id="th-socio-n"></span></th>
               <th data-sort="nDatasets">Datasets <span class="sort-arrow"></span></th>
             </tr>
@@ -1799,6 +1799,30 @@
         return MODEL_DISPLAY_NAMES[modelName] || modelName;
       }
 
+      const CLS_METRICS = {
+        balanced_accuracy: { key: 'balanced_accuracy', short: 'Bal Acc', label: 'Balanced Acc', full: 'Balanced Accuracy' },
+        accuracy: { key: 'accuracy', short: 'Acc', label: 'Accuracy', full: 'Accuracy' },
+        macro_f1: { key: 'macro_f1', short: 'Macro F1', label: 'Macro F1', full: 'Macro F1' },
+        cohen_kappa: { key: 'cohen_kappa', short: 'Kappa', label: "Cohen's \u03BA", full: "Cohen's \u03BA" },
+      };
+
+      function activeClsMeta() {
+        return CLS_METRICS[state.clsMetric] || CLS_METRICS.accuracy;
+      }
+
+      function syncClsMetricLabels() {
+        const meta = activeClsMeta();
+        const thCls = document.getElementById('th-cls-label');
+        const thLand = document.getElementById('th-land-label');
+        if (thCls) thCls.textContent = `Overall Cls ${meta.short}`;
+        if (thLand) thLand.textContent = `Land ${meta.short}`;
+        document
+          .querySelectorAll('[data-decay-metric="cls"], [data-shift-metric="cls"], [data-res-metric="cls"]')
+          .forEach((btn) => {
+            btn.textContent = `Cls ${meta.short}`;
+          });
+      }
+
       // --- State ---
       const state = {
         rawRows: [],
@@ -1810,6 +1834,8 @@
         selectedSplitKey: null,
         methods: [], // all unique methods in CSV
         activeMethods: new Set(), // empty = all
+        clsMetric: 'balanced_accuracy', // default viewer to Balanced Accuracy
+        availableClsMetrics: ['accuracy'],
         search: '',
         macroSort: { col: 'rank', dir: 'asc' },
         selectedDataset: null,
@@ -1998,6 +2024,9 @@
             metric_name: metricName || (taskType === 'classification' ? 'accuracy' : 'r2'),
             metric_value: metricVal,
             floored_value: floored,
+            macro_f1: numOrNull(r.macro_f1),
+            balanced_accuracy: numOrNull(r.balanced_accuracy),
+            cohen_kappa: numOrNull(r.cohen_kappa),
             ci_lower: ciLower,
             ci_upper: ciUpper,
             std,
@@ -2014,9 +2043,14 @@
       }
 
       // Collapse multi-target datasets to 1 score per (model_name, method, dataset, split_key)
-      function collapseDatasetScores(rows) {
+      function collapseDatasetScores(rows, clsMetric = state.clsMetric) {
         const buckets = new Map();
         for (const r of rows) {
+          const isCls = r.task_type === 'classification' || r.metric_name === 'accuracy';
+          const useAltCls = isCls && clsMetric !== 'accuracy' && r[clsMetric] !== null && r[clsMetric] !== undefined;
+          const rawVal = useAltCls ? r[clsMetric] : r.metric_value;
+          const scoreVal = useAltCls ? r[clsMetric] : r.floored_value;
+          const metricName = useAltCls ? clsMetric : r.metric_name;
           const key = `${r.model_name}\u0000${r.method}\u0000${r.dataset}\u0000${r.split_key}`;
           let b = buckets.get(key);
           if (!b) {
@@ -2029,7 +2063,7 @@
               split_key: r.split_key,
               family: r.family,
               task_type: r.task_type,
-              metric_name: r.metric_name,
+              metric_name: metricName,
               feature_dim: r.feature_dim,
               n_samples: r.n_samples,
               n_folds: r.n_folds,
@@ -2038,14 +2072,14 @@
               sumStd: 0,
               stdCount: 0,
               count: 0,
-              ci_lower: r.ci_lower,
-              ci_upper: r.ci_upper,
+              ci_lower: useAltCls ? null : r.ci_lower,
+              ci_upper: useAltCls ? null : r.ci_upper,
             };
             buckets.set(key, b);
           }
-          b.sumScore += r.floored_value;
-          b.sumRaw += r.metric_value;
-          if (r.std !== null) {
+          b.sumScore += scoreVal;
+          b.sumRaw += rawVal;
+          if (!useAltCls && r.std !== null) {
             b.sumStd += r.std;
             b.stdCount += 1;
           }
@@ -2523,6 +2557,39 @@
           });
           el.methodPills.appendChild(btn);
         }
+
+        if (state.availableClsMetrics.length > 1) {
+          const div = document.createElement('span');
+          div.className = 'split-group-divider';
+          div.setAttribute('aria-hidden', 'true');
+          div.style.margin = '0 6px';
+          el.methodPills.appendChild(div);
+
+          const clsLabel = document.createElement('span');
+          clsLabel.className = 'method-pills-label';
+          clsLabel.textContent = 'Cls Metric:';
+          el.methodPills.appendChild(clsLabel);
+
+          for (const key of state.availableClsMetrics) {
+            const meta = CLS_METRICS[key];
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `method-chip ${state.clsMetric === key ? 'active' : ''}`;
+            btn.textContent = meta.short;
+            btn.title = `Classification metric: ${meta.full}`;
+            btn.dataset.clsMetric = key;
+            btn.addEventListener('click', () => {
+              if (state.clsMetric === key) return;
+              state.clsMetric = key;
+              state.collapsed = collapseDatasetScores(state.rawRows, state.clsMetric);
+              syncClsMetricLabels();
+              renderMethodPills();
+              renderDatasetDropdown(state.collapsed);
+              renderCurrentView();
+            });
+            el.methodPills.appendChild(btn);
+          }
+        }
       }
 
       function renderDatasetDropdown(collapsed) {
@@ -2555,7 +2622,8 @@
           for (const info of byDomain[dom]) {
             const opt = document.createElement('option');
             opt.value = info.dataset;
-            opt.textContent = `${info.dataset} (${info.metric_name})`;
+            const mDisp = CLS_METRICS[info.metric_name] ? CLS_METRICS[info.metric_name].short : info.metric_name;
+            opt.textContent = `${info.dataset} (${mDisp})`;
             grp.appendChild(opt);
             allOrdered.push(info.dataset);
           }
@@ -2709,7 +2777,13 @@
 
         // Dataset metadata header
         const sampleRow = dsRows[0];
-        const metricLabel = sampleRow.metric_name === 'r2' ? 'R\u00B2 (floored at -1.0)' : sampleRow.metric_name;
+        const clsMeta = activeClsMeta();
+        const metricLabel =
+          sampleRow.metric_name === 'r2'
+            ? 'R\u00B2 (floored at -1.0)'
+            : sampleRow.task_type === 'classification'
+              ? clsMeta.full
+              : sampleRow.metric_name;
         const nSamplesStr = sampleRow.n_samples ? `N = ${sampleRow.n_samples.toLocaleString()}` : '';
         const nTasksStr = sampleRow.n_tasks > 1 ? `${sampleRow.n_tasks} targets averaged` : '';
         el.datasetMeta.innerHTML = `
@@ -3475,11 +3549,12 @@
         });
 
         // Update subtitle & takeaway callout
+        const clsMeta = activeClsMeta();
         const metricNames = {
           rank: 'Mean Rank (lower is better)',
-          score: 'Mean Score (R\u00B2 floored at -1.0 / Acc)',
+          score: `Mean Score (R\u00B2 floored at -1.0 / ${clsMeta.short})`,
           reg: 'Regression R\u00B2 (floored at -1.0)',
-          cls: 'Classification Accuracy',
+          cls: `Classification ${clsMeta.full}`,
         };
         el.decaySubtitle.textContent = `${metricNames[metric]} across ${matchedDatasets.size} matched dataset${matchedDatasets.size === 1 ? '' : 's'} (${splits.map((s) => s.shortLabel).join(' \u2192 ')})`;
 
@@ -3573,7 +3648,7 @@
         // Axis titles
         svg += `<text class="axis-title" x="${(pad.left + plotW / 2).toFixed(2)}" y="${H - 6}" text-anchor="middle">Spatial Holdout Grid Cell Size</text>`;
         svg += `<text class="axis-title" x="15" y="${(pad.top + plotH / 2).toFixed(2)}" text-anchor="middle" transform="rotate(-90 15 ${(pad.top + plotH / 2).toFixed(2)})">${escapeHtml(
-          isRank ? 'Mean Rank (#1 = best)' : metric === 'reg' ? 'Mean Regression R\u00B2' : metric === 'cls' ? 'Mean Classification Acc' : 'Mean Score (floored)'
+          isRank ? 'Mean Rank (#1 = best)' : metric === 'reg' ? 'Mean Regression R\u00B2' : metric === 'cls' ? `Mean Classification ${clsMeta.short}` : 'Mean Score (floored)'
         )}</text>`;
 
         // Crosshair line (hidden by default, moved dynamically on hover)
@@ -3944,7 +4019,7 @@
         el.shiftSpatialGrid.classList.remove('hidden');
         el.shiftParityLegend.classList.remove('hidden');
 
-        const metricLbl = metric === 'reg' ? 'Regression R\u00B2' : metric === 'cls' ? 'Classification Acc' : 'All Tasks (floored)';
+        const metricLbl = metric === 'reg' ? 'Regression R\u00B2' : metric === 'cls' ? `Classification ${activeClsMeta().short}` : 'All Tasks (floored)';
         el.shiftSpatialSubtitle.textContent = `${metricLbl} \u00B7 Random vs. ${targetSp.label} across ${sharedDs.size} matched dataset${sharedDs.size === 1 ? '' : 's'}`;
         el.shiftSpatialCount.textContent = `${points.length} configs \u00B7 n=${sharedDs.size}`;
 
@@ -4528,12 +4603,13 @@
         const { rows: allRows, counts } = computeMacroLeaderboard(collapsed, state.domain.splitKey);
         const filtered = allRows.filter(matchesFilters);
 
+        const clsShort = activeClsMeta().short;
         const cols = [
           { key: 'envScore', label: 'Env (R\u00B2)', n: counts.env },
-          { key: 'landScore', label: 'Land (Acc)', n: counts.land },
+          { key: 'landScore', label: `Land (${clsShort})`, n: counts.land },
           { key: 'socioScore', label: 'Socio (R\u00B2)', n: counts.socio },
           { key: 'overallReg', label: 'All Reg R\u00B2', n: counts.reg },
-          { key: 'overallCls', label: 'All Cls Acc', n: counts.cls },
+          { key: 'overallCls', label: `All Cls ${clsShort}`, n: counts.cls },
         ].filter((c) => c.n > 0);
 
         if (filtered.length === 0 || cols.length === 0) {
@@ -4737,7 +4813,7 @@
           metric === 'reg'
             ? 'Regression R\u00B2'
             : metric === 'cls'
-              ? 'Classification Acc'
+              ? `Classification ${activeClsMeta().short}`
               : metric === 'rank'
                 ? 'Mean Rank (#1 = best)'
                 : 'Mean Score (floored)';
@@ -4964,9 +5040,23 @@
         }
 
         state.rawRows = normalized;
-        state.collapsed = collapseDatasetScores(normalized);
+        // Discover available classification metrics; default viewer to Balanced Accuracy when present
+        const hasBal = normalized.some((r) => r.task_type === 'classification' && r.balanced_accuracy !== null);
+        const hasF1 = normalized.some((r) => r.task_type === 'classification' && r.macro_f1 !== null);
+        const hasKap = normalized.some((r) => r.task_type === 'classification' && r.cohen_kappa !== null);
+        state.availableClsMetrics = [
+          ...(hasBal ? ['balanced_accuracy'] : []),
+          'accuracy',
+          ...(hasF1 ? ['macro_f1'] : []),
+          ...(hasKap ? ['cohen_kappa'] : []),
+        ];
+        if (!state.availableClsMetrics.includes(state.clsMetric)) {
+          state.clsMetric = hasBal ? 'balanced_accuracy' : 'accuracy';
+        }
+        state.collapsed = collapseDatasetScores(normalized, state.clsMetric);
         state.sourceLabel = sourceLabel;
         showBanner('', '');
+        syncClsMetricLabels();
 
         // Discover splits
         const spMap = new Map();

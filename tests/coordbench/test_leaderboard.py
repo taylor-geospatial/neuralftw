@@ -9,6 +9,7 @@ import pytest
 from neuralftw.coordbench.leaderboard import (
     METHOD_DISPLAY_OVERRIDES,
     MODEL_DISPLAY_NAMES,
+    VALID_CLS_METRICS,
     bench_scores,
     format_model_name,
     leaderboard,
@@ -177,3 +178,113 @@ class TestLeaderboard:
         ).to_csv(no_model, index=False)
         with pytest.raises(ValueError, match='Missing required columns'):
             summarize_results(no_model, method='linear', split='random')
+
+    def test_cls_metric_selection_and_validation(self, tmp_path: Path) -> None:
+        assert 'balanced_accuracy' in VALID_CLS_METRICS
+
+        csv_path = tmp_path / 'cls_metrics.csv'
+        pd.DataFrame(
+            [
+                (
+                    'mind-3072',
+                    'country',
+                    'random',
+                    'linear',
+                    'accuracy',
+                    0.9,
+                    0.5,
+                    0.6,
+                    0.4,
+                ),
+                (
+                    'geoclip',
+                    'country',
+                    'random',
+                    'linear',
+                    'accuracy',
+                    0.8,
+                    0.7,
+                    0.85,
+                    0.75,
+                ),
+                (
+                    'mind-3072',
+                    'worldclim-bio1',
+                    'random',
+                    'linear',
+                    'r2',
+                    0.7,
+                    None,
+                    None,
+                    None,
+                ),
+                (
+                    'geoclip',
+                    'worldclim-bio1',
+                    'random',
+                    'linear',
+                    'r2',
+                    0.6,
+                    None,
+                    None,
+                    None,
+                ),
+            ],
+            columns=[
+                'model_name',
+                'dataset',
+                'split',
+                'method',
+                'metric_name',
+                'metric_value',
+                'macro_f1',
+                'balanced_accuracy',
+                'cohen_kappa',
+            ],
+        ).to_csv(csv_path, index=False)
+
+        # Default accuracy: MIND-Full beats GeoCLIP on country (0.9 vs 0.8)
+        _, metrics_acc = summarize_results(csv_path, method='linear', split='random')
+        assert metrics_acc.loc['MIND-Full', 'land (n=1)'] == pytest.approx(0.9)
+        assert metrics_acc.loc['GeoCLIP', 'land (n=1)'] == pytest.approx(0.8)
+
+        # Balanced accuracy flips country order (GeoCLIP 0.85 > MIND-Full 0.6) while keeping r2 intact
+        _, metrics_bal = summarize_results(
+            csv_path, method='linear', split='random', cls_metric='balanced_accuracy'
+        )
+        assert metrics_bal.loc['GeoCLIP', 'land (n=1)'] == pytest.approx(0.85)
+        assert metrics_bal.loc['MIND-Full', 'land (n=1)'] == pytest.approx(0.6)
+        assert metrics_bal.loc['MIND-Full', 'env (n=1)'] == pytest.approx(0.7)
+
+        # Macro F1 and Cohen's kappa
+        _, metrics_f1 = summarize_results(
+            csv_path, method='linear', split='random', cls_metric='macro_f1'
+        )
+        assert metrics_f1.loc['GeoCLIP', 'land (n=1)'] == pytest.approx(0.7)
+
+        _, metrics_kap = summarize_results(
+            csv_path, method='linear', split='random', cls_metric='cohen_kappa'
+        )
+        assert metrics_kap.loc['GeoCLIP', 'land (n=1)'] == pytest.approx(0.75)
+
+        # Regression-only frame ignores cls_metric without requiring extra column
+        reg_only = pd.DataFrame(
+            [('mind', 'worldclim-bio1', 'r2', 0.5)],
+            columns=['model_name', 'dataset', 'metric_name', 'metric_value'],
+        )
+        reg_scores = bench_scores(reg_only, cls_metric='balanced_accuracy')
+        assert reg_scores['score'].tolist() == pytest.approx([0.5])
+
+        # Invalid cls_metric raises ValueError
+        with pytest.raises(ValueError, match='Invalid cls_metric'):
+            bench_scores(reg_only, cls_metric='rmse')
+
+        # Missing classification metric column when classification rows exist
+        cls_no_col = pd.DataFrame(
+            [('mind', 'country', 'accuracy', 0.8)],
+            columns=['model_name', 'dataset', 'metric_name', 'metric_value'],
+        )
+        with pytest.raises(
+            ValueError, match="Missing classification metric column 'macro_f1'"
+        ):
+            bench_scores(cls_no_col, cls_metric='macro_f1')
