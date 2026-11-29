@@ -558,3 +558,68 @@ class TestRunCoordBench:
         ur_multi_res = run_coordbench(cfg_ur_multi)
         # 2 tasks x 2 methods x 2 strata = 8 rows
         assert len(ur_multi_res) == 8
+
+    def test_preloaded_benchmarks_and_shared_coord_feature_reuse(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Passing benchmarks= bypasses load_benchmarks completely
+        def _fail_load(*_args: object, **_kwargs: object) -> None:
+            raise AssertionError('load_benchmarks should not be called')
+
+        monkeypatch.setattr(run_mod, 'load_benchmarks', _fail_load)
+
+        b1 = _make_reg_bench('worldclim-bio1', multi_task=False)
+        b2 = CoordBenchmark(
+            name='worldclim-bio12',
+            lat=b1.lat.copy(),
+            lon=b1.lon.copy(),
+            tasks={'bio12': b1.tasks['t1'] * 0.5 + 3.0},
+            task_type='regression',
+        )
+        b3_year = CoordBenchmark(
+            name='worldclim-bio12-yr',
+            lat=b1.lat.copy(),
+            lon=b1.lon.copy(),
+            year=np.full(len(b1.lat), 2020.0),
+            tasks={'bio12_yr': b1.tasks['t1'] + 1.0},
+            task_type='regression',
+        )
+        b4_same_year = CoordBenchmark(
+            name='worldclim-bio12-yr2',
+            lat=b1.lat.copy(),
+            lon=b1.lon.copy(),
+            year=np.full(len(b1.lat), 2020.0),
+            tasks={'bio12_yr2': b1.tasks['t1'] - 1.0},
+            task_type='regression',
+        )
+        b5_diff = _make_reg_bench('satclip-air-temp', multi_task=False, seed=99)
+
+        enc = XYZLocationEncoder(device='cpu')
+        encode_calls = 0
+        orig_encode = enc.encode
+
+        def _counting_encode(
+            lon: np.ndarray,
+            lat: np.ndarray,
+            year: np.ndarray | None = None,
+            month: np.ndarray | None = None,
+        ) -> np.ndarray:
+            nonlocal encode_calls
+            encode_calls += 1
+            return orig_encode(lon, lat, year=year, month=month)
+
+        monkeypatch.setattr(enc, 'encode', _counting_encode)
+        cfg = CoordConfig(
+            model=CoordModelConfig(name='dummy'),
+            datasets=('worldclim',),
+            evaluation=CoordEvaluationConfig(
+                methods=('linear',), split='random', folds=2
+            ),
+            output=CoordOutputConfig(file=str(tmp_path / 'pre.csv'), resume=False),
+        )
+        res = run_coordbench(
+            cfg, encoder=enc, benchmarks=[b1, b2, b3_year, b4_same_year, b5_diff]
+        )
+        assert len(res) == 5
+        # b1 encodes (1), b2 reuses b1, b3_year encodes (2), b4 reuses b3, b5 encodes (3)
+        assert encode_calls == 3
