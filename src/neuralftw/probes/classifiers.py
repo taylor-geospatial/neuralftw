@@ -14,7 +14,7 @@ from torch import Tensor, nn
 
 from .._utils import resolve_device
 from .linear import _inner_splits, _resolve_outer_splits, _valid_feature_label_mask
-from .metrics import confusion_matrix
+from .metrics import confusion_matrix, regression_metrics
 
 DEFAULT_LOGREG_CS: tuple[float, ...] = (1e-4, 1e-3, 1e-2, 1e-1, 1.0, 1e1, 1e2, 1e3, 1e4)
 
@@ -417,6 +417,7 @@ def mlp_probe_score(
     test_mask: NDArray[np.bool_] | None = None,
     fold_assign: NDArray[np.integer[Any]] | None = None,
     confusions: list[NDArray[np.int64]] | None = None,
+    reg_metrics: list[dict[str, float]] | None = None,
 ) -> tuple[float, list[float]]:
     """Evaluate frozen features with a two-layer MLP probe and early stopping.
 
@@ -443,6 +444,8 @@ def mlp_probe_score(
         fold_assign: Optional integer fold-group assignment per row.
         confusions: Optional list populated with per-fold confusion matrices
             (classification only).
+        reg_metrics: Optional list populated with per-fold regression metric dicts
+            (regression only).
 
     Returns:
         Tuple ``(mean_score, fold_scores)``.
@@ -556,7 +559,10 @@ def mlp_probe_score(
             pred = net(xte)
             if is_reg:
                 assert y_te_norm_t is not None
+                assert y_raw_t is not None
                 p = pred.squeeze(1)
+                if reg_metrics is not None:
+                    reg_metrics.append(regression_metrics(y_raw_t[te_t], p * ysd + ymu))
                 ss_res = ((y_te_norm_t - p) ** 2).sum()
                 ss_tot = ((y_te_norm_t - y_te_norm_t.mean()) ** 2).sum() + 1e-12
                 fold_scores.append(float(1.0 - ss_res / ss_tot))

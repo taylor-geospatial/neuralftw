@@ -6,6 +6,7 @@ import pathlib
 import numpy as np
 import pytest
 import torch
+from scipy.stats import pearsonr, spearmanr
 from sklearn.metrics import (
     accuracy_score,
     balanced_accuracy_score,
@@ -17,6 +18,7 @@ from neuralftw.probes.metrics import (
     classification_metrics_from_cm,
     confusion_matrix,
     load_sparse_cm,
+    regression_metrics,
     save_sparse_cm,
 )
 
@@ -101,3 +103,41 @@ class TestSparseCMIO:
         empty_path = tmp_path / 'empty.npz'
         save_sparse_cm(empty_path, [])
         assert load_sparse_cm(empty_path) == []
+
+
+class TestRegressionMetrics:
+    def test_matches_scipy_and_numpy_for_arrays_and_tensors(self) -> None:
+        y_true = np.array([1.0, 2.0, 2.0, 4.5, 8.0], dtype=np.float64)
+        y_pred = np.array([1.2, 1.8, 2.5, 4.0, 7.1], dtype=np.float64)
+        got_np = regression_metrics(y_true, y_pred)
+        got_pt = regression_metrics(torch.as_tensor(y_true), torch.as_tensor(y_pred))
+
+        expected_rmse = float(np.sqrt(np.mean((y_true - y_pred) ** 2)))
+        expected_mae = float(np.mean(np.abs(y_true - y_pred)))
+        expected_nmae = float(expected_mae / np.std(y_true))
+        expected_p = float(pearsonr(y_true, y_pred).statistic)
+        expected_s = float(spearmanr(y_true, y_pred).statistic)
+
+        for got in (got_np, got_pt):
+            assert got['rmse'] == pytest.approx(expected_rmse)
+            assert got['mae'] == pytest.approx(expected_mae)
+            assert got['nmae'] == pytest.approx(expected_nmae)
+            assert got['pearson_r'] == pytest.approx(expected_p)
+            assert got['spearman_r'] == pytest.approx(expected_s)
+
+    def test_degenerate_empty_constant_and_shape_mismatch(self) -> None:
+        assert regression_metrics(np.array([]), np.array([])) == {
+            'rmse': 0.0,
+            'mae': 0.0,
+            'nmae': 0.0,
+            'pearson_r': 0.0,
+            'spearman_r': 0.0,
+        }
+        const = regression_metrics(np.array([3.0, 3.0, 3.0]), np.array([3.0, 4.0, 5.0]))
+        assert const['nmae'] == 0.0
+        assert const['pearson_r'] == 0.0
+        assert const['spearman_r'] == 0.0
+        assert const['mae'] == pytest.approx(1.0)
+
+        with pytest.raises(ValueError, match='does not match'):
+            regression_metrics(np.array([1.0, 2.0]), np.array([1.0]))

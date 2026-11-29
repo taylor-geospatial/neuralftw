@@ -10,9 +10,87 @@ from typing import Any
 import numpy as np
 import torch
 from numpy.typing import NDArray
+from scipy.stats import rankdata
 from torch import Tensor
 
 from .._types import Path
+
+
+def _pearson_1d(x: NDArray[np.float64], y: NDArray[np.float64]) -> float:
+    """Compute Pearson correlation between two 1D float64 arrays, returning 0.0 if constant."""
+    dx = x - x.mean()
+    dy = y - y.mean()
+    denom = float(np.sqrt(np.dot(dx, dx) * np.dot(dy, dy)))
+    if denom == 0.0:
+        return 0.0
+    return float(np.clip(np.dot(dx, dy) / denom, -1.0, 1.0))
+
+
+def regression_metrics(
+    y_true: NDArray[np.floating[Any]] | Tensor,
+    y_pred: NDArray[np.floating[Any]] | Tensor,
+) -> dict[str, float]:
+    """Compute secondary regression metrics from ground-truth and predicted arrays.
+
+    Returns five scalar metrics:
+
+    - ``rmse``: root mean squared error in native target units.
+    - ``mae``: mean absolute error in native target units.
+    - ``nmae``: ``mae / std(y_true)`` (dimensionless L1 error; ``0.0`` when constant).
+    - ``pearson_r``: Pearson linear correlation in ``[-1, 1]`` (``0.0`` when constant).
+    - ``spearman_r``: Spearman rank correlation in ``[-1, 1]`` (``0.0`` when constant).
+
+    Args:
+        y_true: Ground-truth continuous target values.
+        y_pred: Predicted continuous target values with matching shape.
+
+    Returns:
+        Dictionary mapping metric names to scalar float values.
+
+    Raises:
+        ValueError: If *y_true* and *y_pred* shapes do not match.
+    """
+    t = (
+        y_true.detach().cpu().numpy().astype(np.float64)
+        if isinstance(y_true, torch.Tensor)
+        else np.asarray(y_true, dtype=np.float64)
+    )
+    p = (
+        y_pred.detach().cpu().numpy().astype(np.float64)
+        if isinstance(y_pred, torch.Tensor)
+        else np.asarray(y_pred, dtype=np.float64)
+    )
+    if t.shape != p.shape:
+        raise ValueError(
+            f'y_true shape {t.shape} does not match y_pred shape {p.shape}.'
+        )
+    t_flat = t.ravel()
+    p_flat = p.ravel()
+    if t_flat.size == 0:
+        return {
+            'rmse': 0.0,
+            'mae': 0.0,
+            'nmae': 0.0,
+            'pearson_r': 0.0,
+            'spearman_r': 0.0,
+        }
+    err = t_flat - p_flat
+    rmse = float(np.sqrt(np.mean(err * err)))
+    mae = float(np.mean(np.abs(err)))
+    sd = float(np.std(t_flat))
+    nmae = float(mae / sd) if sd > 0.0 else 0.0
+    pearson_r = _pearson_1d(t_flat, p_flat)
+    spearman_r = _pearson_1d(
+        np.asarray(rankdata(t_flat), dtype=np.float64),
+        np.asarray(rankdata(p_flat), dtype=np.float64),
+    )
+    return {
+        'rmse': rmse,
+        'mae': mae,
+        'nmae': nmae,
+        'pearson_r': pearson_r,
+        'spearman_r': spearman_r,
+    }
 
 
 def confusion_matrix(
@@ -169,5 +247,6 @@ __all__ = (
     'classification_metrics_from_cm',
     'confusion_matrix',
     'load_sparse_cm',
+    'regression_metrics',
     'save_sparse_cm',
 )

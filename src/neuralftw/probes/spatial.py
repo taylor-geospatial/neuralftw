@@ -11,7 +11,7 @@ from scipy.optimize import least_squares
 from scipy.spatial import KDTree
 
 from .linear import _resolve_outer_splits
-from .metrics import confusion_matrix
+from .metrics import confusion_matrix, regression_metrics
 from .splits import EARTH_RADIUS_KM, _kdtree_workers, _unit_xyz, spatial_fold_ids
 
 _VARIO_POINTS = 3000
@@ -63,6 +63,7 @@ def idw_probe_score(
     test_mask: NDArray[np.bool_] | None = None,
     fold_assign: NDArray[np.integer[Any]] | None = None,
     confusions: list[NDArray[np.int64]] | None = None,
+    reg_metrics: list[dict[str, float]] | None = None,
 ) -> tuple[float, list[float]]:
     """Evaluate inverse-distance-weighted great-circle k-NN interpolation.
 
@@ -83,6 +84,8 @@ def idw_probe_score(
         fold_assign: Optional integer fold-group assignment per row.
         confusions: Optional list populated with per-fold confusion matrices
             (classification only).
+        reg_metrics: Optional list populated with per-fold regression metric dicts
+            (regression only).
 
     Returns:
         Tuple ``(mean_score, fold_scores)``.
@@ -128,6 +131,8 @@ def idw_probe_score(
         if is_reg:
             pred = (weights * y_reg[tr_idx][nn_idx]).sum(axis=1)
             y_te = y_reg[te_idx]
+            if reg_metrics is not None:
+                reg_metrics.append(regression_metrics(y_te, pred))
             ss_res = float(np.sum((y_te - pred) ** 2))
             ss_tot = max(float(np.sum((y_te - y_te.mean()) ** 2)), 1e-12)
             fold_scores.append(float(1.0 - ss_res / ss_tot))
@@ -409,6 +414,7 @@ def kriging_probe_score(
     test_mask: NDArray[np.bool_] | None = None,
     fold_assign: NDArray[np.integer[Any]] | None = None,
     confusions: list[NDArray[np.int64]] | None = None,
+    reg_metrics: list[dict[str, float]] | None = None,
 ) -> tuple[float, list[float]]:
     """Evaluate local ordinary kriging (regression) or median indicator kriging (classification).
 
@@ -432,6 +438,8 @@ def kriging_probe_score(
         fold_assign: Optional integer fold-group assignment per row.
         confusions: Optional list populated with per-fold confusion matrices
             (classification only).
+        reg_metrics: Optional list populated with per-fold regression metric dicts
+            (regression only).
 
     Returns:
         Tuple ``(mean_score, fold_scores)``.
@@ -480,6 +488,8 @@ def kriging_probe_score(
             vario = _fit_variograms(x_tr, y_tr, seed=fseed)[model]
             pred = _krige_regress(x_tr, y_tr, x_te, vario, k) * sd + mu
             y_te = y_reg[te_idx]
+            if reg_metrics is not None:
+                reg_metrics.append(regression_metrics(y_te, pred))
             ss_res = float(np.sum((y_te - pred) ** 2))
             ss_tot = max(float(np.sum((y_te - y_te.mean()) ** 2)), 1e-12)
             fold_scores.append(float(1.0 - ss_res / ss_tot))

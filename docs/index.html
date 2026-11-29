@@ -1374,11 +1374,11 @@
               <th class="left" data-sort="method">Method <span class="sort-arrow"></span></th>
               <th data-sort="feature_dim">Dim <span class="sort-arrow"></span></th>
               <th data-sort="halfSillKm" title="Implicit spatial resolution (half-sill characteristic distance from empirical semivariogram)">Half-Sill <span class="sort-arrow"></span><span class="th-sub">km</span></th>
-              <th data-sort="overallReg">Overall Reg R&sup2; <span class="sort-arrow"></span><span class="th-sub" id="th-reg-n"></span></th>
+              <th data-sort="overallReg"><span id="th-reg-label">Overall Reg R&sup2;</span> <span class="sort-arrow"></span><span class="th-sub" id="th-reg-n"></span></th>
               <th data-sort="overallCls"><span id="th-cls-label">Overall Cls Bal Acc</span> <span class="sort-arrow"></span><span class="th-sub" id="th-cls-n"></span></th>
-              <th data-sort="envScore">Env R&sup2; <span class="sort-arrow"></span><span class="th-sub" id="th-env-n"></span></th>
+              <th data-sort="envScore"><span id="th-env-label">Env R&sup2;</span> <span class="sort-arrow"></span><span class="th-sub" id="th-env-n"></span></th>
               <th data-sort="landScore"><span id="th-land-label">Land Bal Acc</span> <span class="sort-arrow"></span><span class="th-sub" id="th-land-n"></span></th>
-              <th data-sort="socioScore">Socio R&sup2; <span class="sort-arrow"></span><span class="th-sub" id="th-socio-n"></span></th>
+              <th data-sort="socioScore"><span id="th-socio-label">Socio R&sup2;</span> <span class="sort-arrow"></span><span class="th-sub" id="th-socio-n"></span></th>
               <th data-sort="nDatasets">Datasets <span class="sort-arrow"></span></th>
             </tr>
           </thead>
@@ -1806,20 +1806,43 @@
         cohen_kappa: { key: 'cohen_kappa', short: 'Kappa', label: "Cohen's \u03BA", full: "Cohen's \u03BA" },
       };
 
+      const REG_METRICS = {
+        r2: { key: 'r2', short: 'R\u00B2', label: 'R\u00B2', full: 'R\u00B2 (floored at -1.0)', lowerIsBetter: false },
+        spearman_r: { key: 'spearman_r', short: 'Spearman \u03C1', label: 'Spearman \u03C1', full: 'Spearman \u03C1', lowerIsBetter: false },
+        pearson_r: { key: 'pearson_r', short: 'Pearson r', label: 'Pearson r', full: 'Pearson r', lowerIsBetter: false },
+        nmae: { key: 'nmae', short: 'NMAE', label: 'NMAE', full: 'Normalized MAE (lower is better)', lowerIsBetter: true },
+      };
+
       function activeClsMeta() {
         return CLS_METRICS[state.clsMetric] || CLS_METRICS.accuracy;
       }
 
-      function syncClsMetricLabels() {
-        const meta = activeClsMeta();
+      function activeRegMeta() {
+        return REG_METRICS[state.regMetric] || REG_METRICS.r2;
+      }
+
+      function syncMetricLabels() {
+        const clsMeta = activeClsMeta();
+        const regMeta = activeRegMeta();
         const thCls = document.getElementById('th-cls-label');
         const thLand = document.getElementById('th-land-label');
-        if (thCls) thCls.textContent = `Overall Cls ${meta.short}`;
-        if (thLand) thLand.textContent = `Land ${meta.short}`;
+        const thReg = document.getElementById('th-reg-label');
+        const thEnv = document.getElementById('th-env-label');
+        const thSocio = document.getElementById('th-socio-label');
+        if (thCls) thCls.textContent = `Overall Cls ${clsMeta.short}`;
+        if (thLand) thLand.textContent = `Land ${clsMeta.short}`;
+        if (thReg) thReg.textContent = `Overall Reg ${regMeta.short}`;
+        if (thEnv) thEnv.textContent = `Env ${regMeta.short}`;
+        if (thSocio) thSocio.textContent = `Socio ${regMeta.short}`;
         document
           .querySelectorAll('[data-decay-metric="cls"], [data-shift-metric="cls"], [data-res-metric="cls"]')
           .forEach((btn) => {
-            btn.textContent = `Cls ${meta.short}`;
+            btn.textContent = `Cls ${clsMeta.short}`;
+          });
+        document
+          .querySelectorAll('[data-decay-metric="reg"], [data-shift-metric="reg"], [data-res-metric="reg"]')
+          .forEach((btn) => {
+            btn.textContent = `Reg ${regMeta.short}`;
           });
       }
 
@@ -1836,6 +1859,8 @@
         activeMethods: new Set(), // empty = all
         clsMetric: 'balanced_accuracy', // default viewer to Balanced Accuracy
         availableClsMetrics: ['accuracy'],
+        regMetric: 'r2', // default regression metric to R^2
+        availableRegMetrics: ['r2'],
         search: '',
         macroSort: { col: 'rank', dir: 'asc' },
         selectedDataset: null,
@@ -2027,6 +2052,11 @@
             macro_f1: numOrNull(r.macro_f1),
             balanced_accuracy: numOrNull(r.balanced_accuracy),
             cohen_kappa: numOrNull(r.cohen_kappa),
+            rmse: numOrNull(r.rmse),
+            mae: numOrNull(r.mae),
+            nmae: numOrNull(r.nmae),
+            pearson_r: numOrNull(r.pearson_r),
+            spearman_r: numOrNull(r.spearman_r),
             ci_lower: ciLower,
             ci_upper: ciUpper,
             std,
@@ -2043,14 +2073,19 @@
       }
 
       // Collapse multi-target datasets to 1 score per (model_name, method, dataset, split_key)
-      function collapseDatasetScores(rows, clsMetric = state.clsMetric) {
+      function collapseDatasetScores(rows, clsMetric = state.clsMetric, regMetric = state.regMetric) {
+        const regMeta = REG_METRICS[regMetric] || REG_METRICS.r2;
         const buckets = new Map();
         for (const r of rows) {
           const isCls = r.task_type === 'classification' || r.metric_name === 'accuracy';
+          const isReg = !isCls && (r.task_type === 'regression' || r.metric_name === 'r2');
           const useAltCls = isCls && clsMetric !== 'accuracy' && r[clsMetric] !== null && r[clsMetric] !== undefined;
-          const rawVal = useAltCls ? r[clsMetric] : r.metric_value;
-          const scoreVal = useAltCls ? r[clsMetric] : r.floored_value;
-          const metricName = useAltCls ? clsMetric : r.metric_name;
+          const useAltReg = isReg && regMetric !== 'r2' && r[regMetric] !== null && r[regMetric] !== undefined;
+          const useAlt = useAltCls || useAltReg;
+          const rawVal = useAltCls ? r[clsMetric] : useAltReg ? r[regMetric] : r.metric_value;
+          const scoreVal = useAltCls ? r[clsMetric] : useAltReg ? r[regMetric] : r.floored_value;
+          const metricName = useAltCls ? clsMetric : useAltReg ? regMetric : r.metric_name;
+          const lowerIsBetter = Boolean(useAltReg && regMeta.lowerIsBetter);
           const key = `${r.model_name}\u0000${r.method}\u0000${r.dataset}\u0000${r.split_key}`;
           let b = buckets.get(key);
           if (!b) {
@@ -2064,6 +2099,7 @@
               family: r.family,
               task_type: r.task_type,
               metric_name: metricName,
+              lower_is_better: lowerIsBetter,
               feature_dim: r.feature_dim,
               n_samples: r.n_samples,
               n_folds: r.n_folds,
@@ -2071,17 +2107,29 @@
               sumRaw: 0,
               sumStd: 0,
               stdCount: 0,
+              sumRmse: 0,
+              rmseCount: 0,
+              sumMae: 0,
+              maeCount: 0,
               count: 0,
-              ci_lower: useAltCls ? null : r.ci_lower,
-              ci_upper: useAltCls ? null : r.ci_upper,
+              ci_lower: useAlt ? null : r.ci_lower,
+              ci_upper: useAlt ? null : r.ci_upper,
             };
             buckets.set(key, b);
           }
           b.sumScore += scoreVal;
           b.sumRaw += rawVal;
-          if (!useAltCls && r.std !== null) {
+          if (!useAlt && r.std !== null) {
             b.sumStd += r.std;
             b.stdCount += 1;
+          }
+          if (r.rmse !== null && r.rmse !== undefined) {
+            b.sumRmse += r.rmse;
+            b.rmseCount += 1;
+          }
+          if (r.mae !== null && r.mae !== undefined) {
+            b.sumMae += r.mae;
+            b.maeCount += 1;
           }
           b.count += 1;
           if (r.feature_dim > b.feature_dim) b.feature_dim = r.feature_dim;
@@ -2100,6 +2148,7 @@
             family: b.family,
             task_type: b.task_type,
             metric_name: b.metric_name,
+            lower_is_better: b.lower_is_better,
             feature_dim: b.feature_dim,
             n_samples: b.n_samples,
             n_folds: b.n_folds,
@@ -2107,6 +2156,8 @@
             score: b.sumScore / b.count,
             raw_score: b.sumRaw / b.count,
             std: b.stdCount > 0 ? b.sumStd / b.stdCount : null,
+            rmse: b.rmseCount > 0 ? b.sumRmse / b.rmseCount : null,
+            mae: b.maeCount > 0 ? b.sumMae / b.maeCount : null,
             ci_lower: b.count === 1 ? b.ci_lower : null,
             ci_upper: b.count === 1 ? b.ci_upper : null,
           });
@@ -2177,7 +2228,7 @@
         // Per-dataset ranks across all (model, method) entries
         const rowRank = new Map();
         for (const list of byDataset.values()) {
-          const rmap = assignAverageRanks(list, (x) => x.score);
+          const rmap = assignAverageRanks(list, (x) => (x.lower_is_better ? -x.score : x.score));
           for (const [item, rk] of rmap.entries()) {
             rowRank.set(item, rk);
           }
@@ -2581,8 +2632,41 @@
             btn.addEventListener('click', () => {
               if (state.clsMetric === key) return;
               state.clsMetric = key;
-              state.collapsed = collapseDatasetScores(state.rawRows, state.clsMetric);
-              syncClsMetricLabels();
+              state.collapsed = collapseDatasetScores(state.rawRows, state.clsMetric, state.regMetric);
+              syncMetricLabels();
+              renderMethodPills();
+              renderDatasetDropdown(state.collapsed);
+              renderCurrentView();
+            });
+            el.methodPills.appendChild(btn);
+          }
+        }
+
+        if (state.availableRegMetrics.length > 1) {
+          const div = document.createElement('span');
+          div.className = 'split-group-divider';
+          div.setAttribute('aria-hidden', 'true');
+          div.style.margin = '0 6px';
+          el.methodPills.appendChild(div);
+
+          const regLabel = document.createElement('span');
+          regLabel.className = 'method-pills-label';
+          regLabel.textContent = 'Reg Metric:';
+          el.methodPills.appendChild(regLabel);
+
+          for (const key of state.availableRegMetrics) {
+            const meta = REG_METRICS[key];
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `method-chip ${state.regMetric === key ? 'active' : ''}`;
+            btn.textContent = meta.short;
+            btn.title = `Regression metric: ${meta.full}`;
+            btn.dataset.regMetric = key;
+            btn.addEventListener('click', () => {
+              if (state.regMetric === key) return;
+              state.regMetric = key;
+              state.collapsed = collapseDatasetScores(state.rawRows, state.clsMetric, state.regMetric);
+              syncMetricLabels();
               renderMethodPills();
               renderDatasetDropdown(state.collapsed);
               renderCurrentView();
@@ -2622,7 +2706,11 @@
           for (const info of byDomain[dom]) {
             const opt = document.createElement('option');
             opt.value = info.dataset;
-            const mDisp = CLS_METRICS[info.metric_name] ? CLS_METRICS[info.metric_name].short : info.metric_name;
+            const mDisp = CLS_METRICS[info.metric_name]
+              ? CLS_METRICS[info.metric_name].short
+              : REG_METRICS[info.metric_name]
+                ? REG_METRICS[info.metric_name].short
+                : info.metric_name;
             opt.textContent = `${info.dataset} (${mDisp})`;
             grp.appendChild(opt);
             allOrdered.push(info.dataset);
@@ -2638,11 +2726,11 @@
         }
       }
 
-      function topTwoValues(rows, getter) {
+      function topTwoValues(rows, getter, lowerIsBetter = false) {
         const vals = rows
           .map(getter)
           .filter((v) => v !== null && v !== undefined && Number.isFinite(v))
-          .sort((a, b) => b - a);
+          .sort((a, b) => (lowerIsBetter ? a - b : b - a));
         const uniq = [];
         for (const v of vals) {
           if (uniq.length === 0 || Math.abs(v - uniq[uniq.length - 1]) > 1e-12) {
@@ -2710,11 +2798,12 @@
         }
         el.macroEmpty.classList.add('hidden');
 
-        const topReg = topTwoValues(filtered, (r) => r.overallReg);
+        const regLower = activeRegMeta().lowerIsBetter;
+        const topReg = topTwoValues(filtered, (r) => r.overallReg, regLower);
         const topCls = topTwoValues(filtered, (r) => r.overallCls);
-        const topEnv = topTwoValues(filtered, (r) => r.envScore);
+        const topEnv = topTwoValues(filtered, (r) => r.envScore, regLower);
         const topLand = topTwoValues(filtered, (r) => r.landScore);
-        const topSocio = topTwoValues(filtered, (r) => r.socioScore);
+        const topSocio = topTwoValues(filtered, (r) => r.socioScore, regLower);
 
         el.macroTbody.innerHTML = filtered
           .map((r, idx) => {
@@ -2778,9 +2867,10 @@
         // Dataset metadata header
         const sampleRow = dsRows[0];
         const clsMeta = activeClsMeta();
+        const regMeta = activeRegMeta();
         const metricLabel =
-          sampleRow.metric_name === 'r2'
-            ? 'R\u00B2 (floored at -1.0)'
+          sampleRow.task_type === 'regression'
+            ? regMeta.full
             : sampleRow.task_type === 'classification'
               ? clsMeta.full
               : sampleRow.metric_name;
@@ -2889,9 +2979,10 @@
         el.datasetEmpty.classList.add('hidden');
 
         // Top 2 per split column
+        const dsLower = Boolean(sampleRow.lower_is_better);
         const topBySplit = {};
         for (const sp of dsSplits) {
-          topBySplit[sp.key] = topTwoValues(entries, (e) => e.scores[sp.key]?.score ?? null);
+          topBySplit[sp.key] = topTwoValues(entries, (e) => e.scores[sp.key]?.score ?? null, dsLower);
         }
 
         el.datasetTbody.innerHTML = entries
@@ -2912,7 +3003,11 @@
                     ? ` (raw: ${cell.raw_score.toFixed(4)}, floored at ${R2_FLOOR})`
                     : '';
                 const foldsNote = cell.n_folds ? ` | ${cell.n_folds} folds` : '';
-                const title = `${ciTip}${foldsNote}${floorNote}`.trim();
+                const errNote =
+                  cell.rmse !== null && cell.mae !== null
+                    ? ` | RMSE: ${cell.rmse.toPrecision(4)}, MAE: ${cell.mae.toPrecision(4)}`
+                    : '';
+                const title = `${ciTip}${foldsNote}${floorNote}${errNote}`.replace(/^\s*\|\s*/, '').trim();
                 const stdHtml = cell.std !== null ? ` <span class="std">${fmtStd(cell.std)}</span>` : '';
                 return `<td class="${cls}" title="${escapeHtml(title)}">${fmtScore(cell.score)}${stdHtml}</td>`;
               })
@@ -3362,7 +3457,7 @@
           const accum = new Map(); // entry_key -> number[]
           for (const list of dsMap.values()) {
             if (metric === 'rank') {
-              const rmap = assignAverageRanks(list, (x) => x.score);
+              const rmap = assignAverageRanks(list, (x) => (x.lower_is_better ? -x.score : x.score));
               for (const [item, rk] of rmap.entries()) {
                 if (!accum.has(item.entry_key)) accum.set(item.entry_key, []);
                 accum.get(item.entry_key).push(rk);
@@ -3550,10 +3645,11 @@
 
         // Update subtitle & takeaway callout
         const clsMeta = activeClsMeta();
+        const regMeta = activeRegMeta();
         const metricNames = {
           rank: 'Mean Rank (lower is better)',
-          score: `Mean Score (R\u00B2 floored at -1.0 / ${clsMeta.short})`,
-          reg: 'Regression R\u00B2 (floored at -1.0)',
+          score: `Mean Score (${regMeta.short} / ${clsMeta.short})`,
+          reg: `Regression ${regMeta.full}`,
           cls: `Classification ${clsMeta.full}`,
         };
         el.decaySubtitle.textContent = `${metricNames[metric]} across ${matchedDatasets.size} matched dataset${matchedDatasets.size === 1 ? '' : 's'} (${splits.map((s) => s.shortLabel).join(' \u2192 ')})`;
@@ -3648,7 +3744,7 @@
         // Axis titles
         svg += `<text class="axis-title" x="${(pad.left + plotW / 2).toFixed(2)}" y="${H - 6}" text-anchor="middle">Spatial Holdout Grid Cell Size</text>`;
         svg += `<text class="axis-title" x="15" y="${(pad.top + plotH / 2).toFixed(2)}" text-anchor="middle" transform="rotate(-90 15 ${(pad.top + plotH / 2).toFixed(2)})">${escapeHtml(
-          isRank ? 'Mean Rank (#1 = best)' : metric === 'reg' ? 'Mean Regression R\u00B2' : metric === 'cls' ? `Mean Classification ${clsMeta.short}` : 'Mean Score (floored)'
+          isRank ? 'Mean Rank (#1 = best)' : metric === 'reg' ? `Mean Regression ${regMeta.short}` : metric === 'cls' ? `Mean Classification ${clsMeta.short}` : 'Mean Score'
         )}</text>`;
 
         // Crosshair line (hidden by default, moved dynamically on hover)
@@ -4019,7 +4115,7 @@
         el.shiftSpatialGrid.classList.remove('hidden');
         el.shiftParityLegend.classList.remove('hidden');
 
-        const metricLbl = metric === 'reg' ? 'Regression R\u00B2' : metric === 'cls' ? `Classification ${activeClsMeta().short}` : 'All Tasks (floored)';
+        const metricLbl = metric === 'reg' ? `Regression ${activeRegMeta().short}` : metric === 'cls' ? `Classification ${activeClsMeta().short}` : 'All Tasks';
         el.shiftSpatialSubtitle.textContent = `${metricLbl} \u00B7 Random vs. ${targetSp.label} across ${sharedDs.size} matched dataset${sharedDs.size === 1 ? '' : 's'}`;
         el.shiftSpatialCount.textContent = `${points.length} configs \u00B7 n=${sharedDs.size}`;
 
@@ -4604,11 +4700,12 @@
         const filtered = allRows.filter(matchesFilters);
 
         const clsShort = activeClsMeta().short;
+        const regShort = activeRegMeta().short;
         const cols = [
-          { key: 'envScore', label: 'Env (R\u00B2)', n: counts.env },
+          { key: 'envScore', label: `Env (${regShort})`, n: counts.env },
           { key: 'landScore', label: `Land (${clsShort})`, n: counts.land },
-          { key: 'socioScore', label: 'Socio (R\u00B2)', n: counts.socio },
-          { key: 'overallReg', label: 'All Reg R\u00B2', n: counts.reg },
+          { key: 'socioScore', label: `Socio (${regShort})`, n: counts.socio },
+          { key: 'overallReg', label: `All Reg ${regShort}`, n: counts.reg },
           { key: 'overallCls', label: `All Cls ${clsShort}`, n: counts.cls },
         ].filter((c) => c.n > 0);
 
@@ -4811,12 +4908,12 @@
 
         const metricLbl =
           metric === 'reg'
-            ? 'Regression R\u00B2'
+            ? `Regression ${activeRegMeta().short}`
             : metric === 'cls'
               ? `Classification ${activeClsMeta().short}`
               : metric === 'rank'
                 ? 'Mean Rank (#1 = best)'
-                : 'Mean Score (floored)';
+                : 'Mean Score';
 
         el.domainResSubtitle.textContent = `${sp ? sp.label : ''} \u00B7 ${pts.length} configs with semivariogram half-sill measurements`;
 
@@ -5053,10 +5150,23 @@
         if (!state.availableClsMetrics.includes(state.clsMetric)) {
           state.clsMetric = hasBal ? 'balanced_accuracy' : 'accuracy';
         }
-        state.collapsed = collapseDatasetScores(normalized, state.clsMetric);
+        // Discover available regression metrics; default to R^2
+        const hasSp = normalized.some((r) => r.task_type === 'regression' && r.spearman_r !== null);
+        const hasPr = normalized.some((r) => r.task_type === 'regression' && r.pearson_r !== null);
+        const hasNmae = normalized.some((r) => r.task_type === 'regression' && r.nmae !== null);
+        state.availableRegMetrics = [
+          'r2',
+          ...(hasSp ? ['spearman_r'] : []),
+          ...(hasPr ? ['pearson_r'] : []),
+          ...(hasNmae ? ['nmae'] : []),
+        ];
+        if (!state.availableRegMetrics.includes(state.regMetric)) {
+          state.regMetric = 'r2';
+        }
+        state.collapsed = collapseDatasetScores(normalized, state.clsMetric, state.regMetric);
         state.sourceLabel = sourceLabel;
         showBanner('', '');
-        syncClsMetricLabels();
+        syncMetricLabels();
 
         // Discover splits
         const spMap = new Map();

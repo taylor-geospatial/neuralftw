@@ -20,7 +20,11 @@ from ..models._base import LocationEncoder
 from ..models.registry import build_model, resolve_model_preset
 from ..probes.classifiers import knn_probe_score, logreg_probe_score, mlp_probe_score
 from ..probes.linear import chunked_probe_score, linear_probe_score
-from ..probes.metrics import classification_metrics_from_cm, confusion_matrix
+from ..probes.metrics import (
+    classification_metrics_from_cm,
+    confusion_matrix,
+    regression_metrics,
+)
 from ..probes.spatial import idw_probe_score, kriging_probe_score
 from ..probes.splits import (
     RANDOM_FOLD_ALGORITHM,
@@ -57,6 +61,11 @@ CSV_COLUMNS: tuple[str, ...] = (
     'macro_f1',
     'balanced_accuracy',
     'cohen_kappa',
+    'rmse',
+    'mae',
+    'nmae',
+    'pearson_r',
+    'spearman_r',
 )
 
 RESUME_KEY_COLS: tuple[str, ...] = (
@@ -100,6 +109,11 @@ class CoordResult:
         macro_f1: float | None = None,
         balanced_accuracy: float | None = None,
         cohen_kappa: float | None = None,
+        rmse: float | None = None,
+        mae: float | None = None,
+        nmae: float | None = None,
+        pearson_r: float | None = None,
+        spearman_r: float | None = None,
     ) -> None:
         """Initialize a new CoordResult instance.
 
@@ -125,6 +139,11 @@ class CoordResult:
             macro_f1: Mean macro-F1 across folds (classification only).
             balanced_accuracy: Mean balanced accuracy across folds (classification).
             cohen_kappa: Mean Cohen's kappa across folds (classification only).
+            rmse: Mean root mean squared error across folds (regression only).
+            mae: Mean absolute error across folds (regression only).
+            nmae: Mean normalized MAE (``mae / std(y)``) across folds (regression).
+            pearson_r: Mean Pearson correlation across folds (regression only).
+            spearman_r: Mean Spearman rank correlation across folds (regression only).
         """
         self.dataset = dataset
         self.task = task
@@ -149,6 +168,11 @@ class CoordResult:
             None if balanced_accuracy is None else float(balanced_accuracy)
         )
         self.cohen_kappa = None if cohen_kappa is None else float(cohen_kappa)
+        self.rmse = None if rmse is None else float(rmse)
+        self.mae = None if mae is None else float(mae)
+        self.nmae = None if nmae is None else float(nmae)
+        self.pearson_r = None if pearson_r is None else float(pearson_r)
+        self.spearman_r = None if spearman_r is None else float(spearman_r)
 
     def to_row(self) -> dict[str, Any]:
         """Return a flat dictionary matching :data:`CSV_COLUMNS`."""
@@ -174,6 +198,11 @@ class CoordResult:
             'macro_f1': self.macro_f1,
             'balanced_accuracy': self.balanced_accuracy,
             'cohen_kappa': self.cohen_kappa,
+            'rmse': self.rmse,
+            'mae': self.mae,
+            'nmae': self.nmae,
+            'pearson_r': self.pearson_r,
+            'spearman_r': self.spearman_r,
         }
 
     def __repr__(self) -> str:
@@ -320,6 +349,21 @@ def _mean_clf_metrics(
     return macro_f1, bal_acc, kappa
 
 
+def _mean_reg_metrics(
+    entries: Sequence[Mapping[str, float]],
+) -> tuple[float | None, float | None, float | None, float | None, float | None]:
+    """Average secondary regression metrics across evaluated folds."""
+    if not entries:
+        return None, None, None, None, None
+    return (
+        float(np.mean([s['rmse'] for s in entries])),
+        float(np.mean([s['mae'] for s in entries])),
+        float(np.mean([s['nmae'] for s in entries])),
+        float(np.mean([s['pearson_r'] for s in entries])),
+        float(np.mean([s['spearman_r'] for s in entries])),
+    )
+
+
 def _score_bounds(score: float, fold_scores: Sequence[float]) -> tuple[float, float]:
     """Compute ``(score - std, score + std)`` across fold scores."""
     std = float(np.std(fold_scores)) if len(fold_scores) > 1 else 0.0
@@ -427,6 +471,7 @@ def _run_single_probe(
     fold_assign: NDArray[np.int64] | None = None,
     cell_deg: float = 0.0,
     confusions: list[NDArray[np.int64]] | None = None,
+    reg_metrics: list[dict[str, float]] | None = None,
 ) -> tuple[float, list[float]]:
     """Dispatch one single-target probe evaluation."""
     if method == 'idw':
@@ -440,6 +485,7 @@ def _run_single_probe(
             test_mask=test_mask,
             fold_assign=fold_assign,
             confusions=confusions,
+            reg_metrics=reg_metrics,
         )
     if method == 'kriging':
         return kriging_probe_score(
@@ -453,6 +499,7 @@ def _run_single_probe(
             test_mask=test_mask,
             fold_assign=fold_assign,
             confusions=confusions,
+            reg_metrics=reg_metrics,
         )
     assert features is not None
     if method == 'linear':
@@ -466,6 +513,7 @@ def _run_single_probe(
             test_mask=test_mask,
             fold_assign=fold_assign,
             confusions=confusions,
+            reg_metrics=reg_metrics,
         )
         return float(score), [float(s) for s in fold_scores]
     if method == 'chunked':
@@ -479,6 +527,7 @@ def _run_single_probe(
             test_mask=test_mask,
             fold_assign=fold_assign,
             confusions=confusions,
+            reg_metrics=reg_metrics,
         )
         return float(score), [float(s) for s in fold_scores]
     if method == 'knn':
@@ -514,6 +563,7 @@ def _run_single_probe(
         test_mask=test_mask,
         fold_assign=fold_assign,
         confusions=confusions,
+        reg_metrics=reg_metrics,
     )
 
 
@@ -599,6 +649,7 @@ def _eval_standard_split(
                 probe_fn = (
                     linear_probe_score if method == 'linear' else chunked_probe_score
                 )
+                reg_multi: list[list[dict[str, float]]] = []
                 scores_arr, fold_scores_list = probe_fn(
                     features,
                     y_mat,
@@ -608,6 +659,7 @@ def _eval_standard_split(
                     device=cfg.runtime.device,
                     test_mask=test_mask,
                     fold_assign=fold_assign,
+                    reg_metrics=reg_multi,
                 )
                 scores_vec = np.asarray(scores_arr, dtype=np.float64)
                 fold_mat = np.stack(
@@ -618,6 +670,9 @@ def _eval_standard_split(
                     task_folds = [float(v) for v in fold_mat[:, idx]]
                     score = float(scores_vec[idx])
                     ci_lo, ci_hi = _score_bounds(score, task_folds)
+                    rmse, mae, nmae, pearson_r, spearman_r = _mean_reg_metrics(
+                        [fold_list[idx] for fold_list in reg_multi]
+                    )
                     results.append(
                         CoordResult(
                             dataset=bench.name,
@@ -638,6 +693,11 @@ def _eval_standard_split(
                             model_name=model_name,
                             model_target=model_target,
                             fold_algorithm=fold_algo,
+                            rmse=rmse,
+                            mae=mae,
+                            nmae=nmae,
+                            pearson_r=pearson_r,
+                            spearman_r=spearman_r,
                         )
                     )
                 continue
@@ -651,6 +711,7 @@ def _eval_standard_split(
                     if test_mask is not None
                     else n_samples
                 )
+                reg_single: list[dict[str, float]] = []
                 score, fold_scores = _run_single_probe(
                     method=method,
                     features=features,
@@ -662,8 +723,10 @@ def _eval_standard_split(
                     test_mask=test_mask,
                     fold_assign=fold_assign,
                     cell_deg=cell_deg,
+                    reg_metrics=reg_single,
                 )
                 ci_lo, ci_hi = _score_bounds(score, fold_scores)
+                rmse, mae, nmae, pearson_r, spearman_r = _mean_reg_metrics(reg_single)
                 results.append(
                     CoordResult(
                         dataset=bench.name,
@@ -684,6 +747,11 @@ def _eval_standard_split(
                         model_name=model_name,
                         model_target=model_target,
                         fold_algorithm=fold_algo,
+                        rmse=rmse,
+                        mae=mae,
+                        nmae=nmae,
+                        pearson_r=pearson_r,
+                        spearman_r=spearman_r,
                     )
                 )
         return results
@@ -697,6 +765,9 @@ def _eval_standard_split(
         confusions: list[NDArray[np.int64]] | None = (
             [] if bench.task_type == 'classification' else None
         )
+        reg_other: list[dict[str, float]] | None = (
+            [] if bench.task_type == 'regression' else None
+        )
         score, fold_scores = _run_single_probe(
             method=method,
             features=probe_feats,
@@ -709,9 +780,11 @@ def _eval_standard_split(
             fold_assign=fold_assign,
             cell_deg=cell_deg,
             confusions=confusions,
+            reg_metrics=reg_other,
         )
         ci_lo, ci_hi = _score_bounds(score, fold_scores)
         macro_f1, bal_acc, kappa = _mean_clf_metrics(confusions or [])
+        rmse, mae, nmae, pearson_r, spearman_r = _mean_reg_metrics(reg_other or [])
         results.append(
             CoordResult(
                 dataset=bench.name,
@@ -735,6 +808,11 @@ def _eval_standard_split(
                 macro_f1=macro_f1,
                 balanced_accuracy=bal_acc,
                 cohen_kappa=kappa,
+                rmse=rmse,
+                mae=mae,
+                nmae=nmae,
+                pearson_r=pearson_r,
+                spearman_r=spearman_r,
             )
         )
     return results
@@ -809,6 +887,7 @@ def _eval_urban_rural_stratified(
                 for split_label, stratum_mask in needed_by_task[task]:
                     sub = valid & stratum_mask
                     score = _r2_score_np(task_labels[sub], oof_col[sub])
+                    reg_stats = regression_metrics(task_labels[sub], oof_col[sub])
                     results.append(
                         CoordResult(
                             dataset=bench.name,
@@ -829,6 +908,11 @@ def _eval_urban_rural_stratified(
                             model_name=model_name,
                             model_target=model_target,
                             fold_algorithm=RANDOM_FOLD_ALGORITHM,
+                            rmse=reg_stats['rmse'],
+                            mae=reg_stats['mae'],
+                            nmae=reg_stats['nmae'],
+                            pearson_r=reg_stats['pearson_r'],
+                            spearman_r=reg_stats['spearman_r'],
                         )
                     )
         return results
@@ -894,6 +978,9 @@ def _eval_urban_rural_stratified(
             confusions: list[NDArray[np.int64]] | None = (
                 [] if bench.task_type == 'classification' else None
             )
+            reg_strat: list[dict[str, float]] | None = (
+                [] if bench.task_type == 'regression' else None
+            )
             score, fold_scores = _run_single_probe(
                 method=method,
                 features=sub_feats,
@@ -903,9 +990,11 @@ def _eval_urban_rural_stratified(
                 task_type=bench.task_type,
                 cfg=cfg,
                 confusions=confusions,
+                reg_metrics=reg_strat,
             )
             ci_lo, ci_hi = _score_bounds(score, fold_scores)
             macro_f1, bal_acc, kappa = _mean_clf_metrics(confusions or [])
+            rmse, mae, nmae, pearson_r, spearman_r = _mean_reg_metrics(reg_strat or [])
             results.append(
                 CoordResult(
                     dataset=bench.name,
@@ -929,6 +1018,11 @@ def _eval_urban_rural_stratified(
                     macro_f1=macro_f1,
                     balanced_accuracy=bal_acc,
                     cohen_kappa=kappa,
+                    rmse=rmse,
+                    mae=mae,
+                    nmae=nmae,
+                    pearson_r=pearson_r,
+                    spearman_r=spearman_r,
                 )
             )
     return results
@@ -988,6 +1082,9 @@ def _eval_urban_rural_holdout(
         confusions: list[NDArray[np.int64]] | None = (
             [] if bench.task_type == 'classification' else None
         )
+        reg_holdout: list[dict[str, float]] | None = (
+            [] if bench.task_type == 'regression' else None
+        )
         _, fold_scores = _run_single_probe(
             method=method,
             features=probe_feats,
@@ -998,6 +1095,7 @@ def _eval_urban_rural_holdout(
             cfg=cfg,
             fold_assign=fa,
             confusions=confusions,
+            reg_metrics=reg_holdout,
         )
         for fold_idx, split_label in needed:
             score = float(fold_scores[fold_idx])
@@ -1009,6 +1107,15 @@ def _eval_urban_rural_holdout(
                 kappa: float | None = stats['cohen_kappa']
             else:
                 macro_f1 = bal_acc = kappa = None
+            if reg_holdout:
+                rstats = reg_holdout[fold_idx]
+                rmse: float | None = rstats['rmse']
+                mae: float | None = rstats['mae']
+                nmae: float | None = rstats['nmae']
+                pearson_r: float | None = rstats['pearson_r']
+                spearman_r: float | None = rstats['spearman_r']
+            else:
+                rmse = mae = nmae = pearson_r = spearman_r = None
             results.append(
                 CoordResult(
                     dataset=bench.name,
@@ -1032,6 +1139,11 @@ def _eval_urban_rural_holdout(
                     macro_f1=macro_f1,
                     balanced_accuracy=bal_acc,
                     cohen_kappa=kappa,
+                    rmse=rmse,
+                    mae=mae,
+                    nmae=nmae,
+                    pearson_r=pearson_r,
+                    spearman_r=spearman_r,
                 )
             )
     return results

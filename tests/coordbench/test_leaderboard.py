@@ -10,6 +10,7 @@ from neuralftw.coordbench.leaderboard import (
     METHOD_DISPLAY_OVERRIDES,
     MODEL_DISPLAY_NAMES,
     VALID_CLS_METRICS,
+    VALID_REG_METRICS,
     bench_scores,
     format_model_name,
     leaderboard,
@@ -288,3 +289,116 @@ class TestLeaderboard:
             ValueError, match="Missing classification metric column 'macro_f1'"
         ):
             bench_scores(cls_no_col, cls_metric='macro_f1')
+
+    def test_reg_metric_selection_nmae_ranking_and_validation(
+        self, tmp_path: Path
+    ) -> None:
+        assert 'spearman_r' in VALID_REG_METRICS
+        assert 'nmae' in VALID_REG_METRICS
+
+        csv_path = tmp_path / 'reg_metrics.csv'
+        pd.DataFrame(
+            [
+                (
+                    'mind-3072',
+                    'worldclim-bio1',
+                    'random',
+                    'linear',
+                    'r2',
+                    0.8,
+                    0.7,
+                    0.75,
+                    0.4,
+                ),
+                (
+                    'geoclip',
+                    'worldclim-bio1',
+                    'random',
+                    'linear',
+                    'r2',
+                    0.5,
+                    0.9,
+                    0.88,
+                    0.2,
+                ),
+                (
+                    'mind-3072',
+                    'country',
+                    'random',
+                    'linear',
+                    'accuracy',
+                    0.9,
+                    None,
+                    None,
+                    None,
+                ),
+                (
+                    'geoclip',
+                    'country',
+                    'random',
+                    'linear',
+                    'accuracy',
+                    0.8,
+                    None,
+                    None,
+                    None,
+                ),
+            ],
+            columns=[
+                'model_name',
+                'dataset',
+                'split',
+                'method',
+                'metric_name',
+                'metric_value',
+                'spearman_r',
+                'pearson_r',
+                'nmae',
+            ],
+        ).to_csv(csv_path, index=False)
+
+        # Spearman r & Pearson r flip worldclim-bio1 order (GeoCLIP > MIND-Full)
+        _, m_sp = summarize_results(
+            csv_path, method='linear', split='random', reg_metric='spearman_r'
+        )
+        assert m_sp.loc['GeoCLIP', 'env (n=1)'] == pytest.approx(0.9)
+        assert m_sp.loc['MIND-Full', 'env (n=1)'] == pytest.approx(0.7)
+
+        _, m_pr = summarize_results(
+            csv_path, method='linear', split='random', reg_metric='pearson_r'
+        )
+        assert m_pr.loc['GeoCLIP', 'env (n=1)'] == pytest.approx(0.88)
+
+        # NMAE ranks regression datasets ascending (lower is better: GeoCLIP 0.2 beats MIND-Full 0.4)
+        # while classification datasets still rank descending (MIND-Full 0.9 beats GeoCLIP 0.8)
+        r_nmae, m_nmae = summarize_results(
+            csv_path, method='linear', split='random', reg_metric='nmae'
+        )
+        assert r_nmae.loc['GeoCLIP', 'env (n=1)'] == 1.0
+        assert r_nmae.loc['MIND-Full', 'env (n=1)'] == 2.0
+        assert r_nmae.loc['MIND-Full', 'land (n=1)'] == 1.0
+        assert r_nmae.loc['GeoCLIP', 'land (n=1)'] == 2.0
+        assert m_nmae.loc['GeoCLIP', 'env (n=1)'] == pytest.approx(0.2)
+
+        # Classification-only frame ignores reg_metric without requiring extra column
+        cls_only = pd.DataFrame(
+            [('mind', 'country', 'accuracy', 0.8)],
+            columns=['model_name', 'dataset', 'metric_name', 'metric_value'],
+        )
+        assert bench_scores(cls_only, reg_metric='spearman_r')[
+            'score'
+        ].tolist() == pytest.approx([0.8])
+
+        # Invalid reg_metric raises ValueError
+        with pytest.raises(ValueError, match='Invalid reg_metric'):
+            bench_scores(cls_only, reg_metric='rmse')
+
+        # Missing regression metric column when regression rows exist
+        reg_no_col = pd.DataFrame(
+            [('mind', 'worldclim-bio1', 'r2', 0.8)],
+            columns=['model_name', 'dataset', 'metric_name', 'metric_value'],
+        )
+        with pytest.raises(
+            ValueError, match="Missing regression metric column 'spearman_r'"
+        ):
+            bench_scores(reg_no_col, reg_metric='spearman_r')
