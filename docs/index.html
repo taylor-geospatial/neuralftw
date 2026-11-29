@@ -36,6 +36,15 @@
       --amber: #facc15;
       --violet: #a78bfa;
       --danger: #f87171;
+      --rose: #f472b6;
+
+      --chart-grid: rgba(139, 155, 180, 0.14);
+      --chart-axis: #394963;
+      --chart-context: rgba(139, 155, 180, 0.24);
+      --chart-band: rgba(56, 189, 248, 0.06);
+      --chart-highlight-row: rgba(74, 222, 128, 0.08);
+      --chart-connector: rgba(139, 155, 180, 0.45);
+      --chart-parity: rgba(139, 155, 180, 0.55);
 
       --accent: var(--cyan);
       --accent-soft: rgba(56, 189, 248, 0.13);
@@ -106,6 +115,15 @@
       --amber: #b45309;
       --violet: #6d28d9;
       --danger: #b91c1c;
+      --rose: #be185d;
+
+      --chart-grid: rgba(28, 36, 48, 0.11);
+      --chart-axis: #1c2430;
+      --chart-context: rgba(74, 89, 108, 0.24);
+      --chart-band: rgba(3, 105, 161, 0.06);
+      --chart-highlight-row: rgba(21, 128, 61, 0.08);
+      --chart-connector: rgba(74, 89, 108, 0.48);
+      --chart-parity: rgba(74, 89, 108, 0.6);
 
       --accent: var(--cyan);
       --accent-soft: rgba(3, 105, 161, 0.11);
@@ -784,6 +802,435 @@
 
     .hidden { display: none !important; }
 
+    /* Grouped split selector bar (handles 12+ splits gracefully) */
+    .split-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 10px;
+      margin-bottom: 12px;
+      padding: 6px 10px;
+      background: var(--surface);
+      border: 2px solid var(--border);
+    }
+    .split-group {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0;
+    }
+    .split-group-label {
+      font-family: var(--font-pixel);
+      font-size: 9.5px;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--text-faint);
+      margin-right: 6px;
+      user-select: none;
+    }
+    .split-group-divider {
+      width: 2px;
+      height: 20px;
+      background: var(--border);
+      margin: 0 2px;
+      flex-shrink: 0;
+    }
+    .split-bar .segmented button {
+      padding: 4px 9px;
+      font-size: 11.5px;
+    }
+
+    /* Sticky first two columns on wide Per-Dataset table */
+    #dataset-table th.sticky-col-1,
+    #dataset-table td.sticky-col-1 {
+      position: sticky;
+      left: 0;
+      z-index: 3;
+      width: 60px;
+      min-width: 60px;
+      max-width: 60px;
+    }
+    #dataset-table th.sticky-col-2,
+    #dataset-table td.sticky-col-2 {
+      position: sticky;
+      left: 60px;
+      z-index: 3;
+      min-width: 175px;
+      border-right: 2px solid var(--border);
+    }
+    #dataset-table thead th.sticky-col-1,
+    #dataset-table thead th.sticky-col-2 {
+      z-index: 5;
+      background: var(--surface-alt);
+    }
+    #dataset-table tbody td.sticky-col-1,
+    #dataset-table tbody td.sticky-col-2 {
+      background: var(--surface);
+    }
+    #dataset-table tbody tr:hover td.sticky-col-1,
+    #dataset-table tbody tr:hover td.sticky-col-2 {
+      background: var(--surface-hover);
+    }
+
+    /* Visual Analysis Cards & SVG Charts */
+    .viz-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .viz-card {
+      background: var(--surface);
+      border: 2px solid var(--border);
+      box-shadow: var(--shadow-card);
+      overflow: hidden;
+    }
+
+    .viz-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 16px;
+      padding: 12px 16px;
+      background: var(--surface-alt);
+      border-bottom: 2px solid var(--border);
+    }
+
+    .viz-title-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .viz-title {
+      margin: 0;
+      font-family: var(--font-pixel);
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .viz-panel-tag {
+      font-family: var(--font-pixel);
+      font-size: 9.5px;
+      padding: 1px 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--cyan);
+      letter-spacing: 0.05em;
+    }
+
+    .viz-subtitle {
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    .viz-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 10px;
+    }
+
+    .viz-controls .segmented button {
+      padding: 4px 9px;
+      font-size: 11.5px;
+    }
+
+    .viz-controls .select-input {
+      min-width: 140px;
+      padding: 4px 8px;
+      font-size: 11.5px;
+    }
+
+    .viz-btn-sm {
+      padding: 4px 9px;
+      font-size: 11px;
+      box-shadow: none;
+    }
+
+    .viz-takeaway {
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--row-divider);
+      background: var(--chart-band);
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.5;
+    }
+    .viz-takeaway strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+    .viz-takeaway .hl-mint { color: var(--mint); font-weight: 600; }
+    .viz-takeaway .hl-cyan { color: var(--cyan); font-weight: 600; }
+    .viz-takeaway .hl-amber { color: var(--amber); font-weight: 600; }
+
+    .viz-body {
+      padding: 14px 16px 12px;
+    }
+
+    .viz-svg-wrap {
+      width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .viz-svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      font-family: var(--font-mono);
+      user-select: none;
+    }
+
+    .viz-svg .axis-line {
+      stroke: var(--chart-axis);
+      stroke-width: 1;
+      shape-rendering: crispEdges;
+    }
+    .viz-svg .grid-line {
+      stroke: var(--chart-grid);
+      stroke-width: 1;
+      shape-rendering: crispEdges;
+    }
+    .viz-svg .tick-line {
+      stroke: var(--chart-axis);
+      stroke-width: 1;
+      shape-rendering: crispEdges;
+    }
+    .viz-svg .tick-text {
+      fill: var(--text-muted);
+      font-size: 10.5px;
+      font-family: var(--font-mono);
+    }
+    .viz-svg .tick-subtext {
+      fill: var(--text-faint);
+      font-size: 9.5px;
+      font-family: var(--font-mono);
+    }
+    .viz-svg .axis-title {
+      fill: var(--text);
+      font-size: 11px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+    }
+    .viz-svg .direct-label {
+      font-size: 10.5px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      cursor: pointer;
+      paint-order: stroke;
+      stroke: var(--surface);
+      stroke-width: 3px;
+      stroke-linejoin: round;
+    }
+    .viz-svg .leader-line {
+      stroke-width: 0.9;
+      opacity: 0.65;
+      pointer-events: none;
+    }
+    .viz-svg .context-curve {
+      fill: none;
+      stroke: var(--chart-context);
+      stroke-width: 1.15;
+      cursor: pointer;
+      transition: opacity 0.1s ease;
+    }
+    .viz-svg .context-curve:hover {
+      stroke: var(--text);
+      stroke-width: 2;
+      opacity: 0.9;
+    }
+    .viz-svg .focus-curve {
+      fill: none;
+      cursor: pointer;
+      transition: opacity 0.1s ease;
+    }
+    .viz-svg .scatter-pt {
+      cursor: pointer;
+      transition: opacity 0.1s ease;
+    }
+    .viz-svg .heat-cell {
+      cursor: pointer;
+      stroke: var(--surface);
+      stroke-width: 1.5;
+    }
+    .viz-svg .heat-cell:hover {
+      stroke: var(--text);
+      stroke-width: 1.8;
+    }
+
+    /* Ruled horizontal legend strip (research-paper-figures house style) */
+    .viz-legend {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 14px;
+      padding: 8px 16px;
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-alt);
+      font-size: 11.5px;
+    }
+    .viz-legend-hint {
+      margin-left: auto;
+      font-size: 10.5px;
+      color: var(--text-faint);
+    }
+    .viz-legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      cursor: pointer;
+      transition: border-color 0.1s, background 0.1s;
+    }
+    .viz-legend-item:hover {
+      border-color: var(--border-strong);
+      background: var(--surface-hover);
+    }
+    .viz-legend-item.pinned {
+      border-color: var(--cyan);
+      background: var(--accent-soft);
+      font-weight: 600;
+    }
+    .viz-legend-static {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--text-muted);
+      font-size: 11px;
+    }
+
+    .viz-split-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr);
+      gap: 0;
+      align-items: stretch;
+    }
+    .viz-split-grid > .viz-pane-chart {
+      border-right: 2px solid var(--border);
+      padding: 14px 16px 12px;
+      min-width: 0;
+    }
+    .viz-split-grid > .viz-pane-table {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .viz-pane-table table thead th,
+    .viz-pane-table table tbody td {
+      padding: 7px 8px;
+      font-size: 11.8px;
+    }
+    .viz-pane-table-header {
+      padding: 8px 12px;
+      background: var(--surface-alt);
+      border-bottom: 1px solid var(--border);
+      font-family: var(--font-pixel);
+      font-size: 10px;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .viz-pane-table .table-wrap {
+      max-height: 460px;
+      overflow-y: auto;
+    }
+
+    /* Pin indicator and interactive companion table rows */
+    .pin-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 18px;
+      height: 18px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-alt);
+      cursor: pointer;
+      padding: 0;
+      vertical-align: middle;
+    }
+    .pin-btn.active {
+      border-color: var(--text);
+    }
+    tr.row-clickable {
+      cursor: pointer;
+    }
+    tr.row-pinned td {
+      background: var(--chart-highlight-row);
+    }
+    tr.row-pinned:hover td {
+      background: var(--surface-hover);
+    }
+    .delta-good { color: var(--mint); font-weight: 600; }
+    .delta-mid { color: var(--amber); font-weight: 500; }
+    .delta-bad { color: var(--danger); font-weight: 500; }
+
+    /* Shared floating CRT/LCD Tooltip */
+    .viz-tooltip {
+      position: fixed;
+      z-index: 10000;
+      pointer-events: none;
+      background: var(--surface);
+      border: 2px solid var(--cyan);
+      box-shadow: var(--shadow-card);
+      padding: 8px 11px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--text);
+      max-width: 310px;
+    }
+    .viz-tooltip-title {
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 4px;
+      padding-bottom: 3px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .viz-tooltip-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      color: var(--text-muted);
+    }
+    .viz-tooltip-row strong {
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    @media (max-width: 1040px) {
+      .viz-split-grid {
+        grid-template-columns: 1fr;
+      }
+      .viz-split-grid > .viz-pane-chart {
+        border-right: none;
+        border-bottom: 2px solid var(--border);
+      }
+      .viz-pane-table .table-wrap {
+        max-height: 360px;
+      }
+    }
+
     @media (max-width: 720px) {
       .topbar { padding: 10px 14px; }
       .brand-sub { display: none; }
@@ -792,6 +1239,9 @@
       .search-input, .select-input { width: 100%; min-width: 0; }
       .filters { flex: 1 0 100%; width: 100%; justify-content: stretch; }
       .pixel-bar { display: none; }
+      .segmented { flex-wrap: wrap; }
+      .segmented button { border-bottom: 1px solid var(--border); }
+      .viz-legend-hint { margin-left: 0; width: 100%; }
     }
   </style>
 </head>
@@ -881,15 +1331,22 @@
 
     <div class="toolbar">
       <div class="segmented" role="tablist" aria-label="Leaderboard View">
-        <button id="tab-macro" class="active" type="button" role="tab" aria-selected="true">
-          Macro Leaderboard
+        <button id="tab-macro" class="active" type="button" role="tab" aria-selected="true" data-view="macro">
+          Macro
         </button>
-        <button id="tab-dataset" type="button" role="tab" aria-selected="false">
-          Per-Dataset View
+        <button id="tab-decay" type="button" role="tab" aria-selected="false" data-view="decay">
+          Spatial Decay
+        </button>
+        <button id="tab-shift" type="button" role="tab" aria-selected="false" data-view="shift">
+          Distribution Shift
+        </button>
+        <button id="tab-domain" type="button" role="tab" aria-selected="false" data-view="domain">
+          Domain &amp; Scale
+        </button>
+        <button id="tab-dataset" type="button" role="tab" aria-selected="false" data-view="dataset">
+          Per-Dataset
         </button>
       </div>
-
-      <div id="split-selector-wrap" class="segmented" role="group" aria-label="Split Selector"></div>
 
       <div class="filters">
         <input
@@ -901,6 +1358,8 @@
         />
       </div>
     </div>
+
+    <div id="split-selector-wrap" class="split-bar" role="group" aria-label="Split Selector"></div>
 
     <div id="method-pills" class="method-pills"></div>
 
@@ -929,6 +1388,216 @@
       <div id="macro-empty" class="empty-state hidden">
         <h3>No matching results</h3>
         <p>Clear the search filter, enable more methods, or load a local CSV file.</p>
+      </div>
+    </section>
+
+    <!-- Spatial Decay View -->
+    <section id="decay-section" class="viz-stack hidden">
+      <div class="viz-card">
+        <div class="viz-header">
+          <div class="viz-title-wrap">
+            <h2 class="viz-title">
+              <span class="viz-panel-tag">SWEEP</span>
+              Spatial Generalization Decay
+            </h2>
+            <span id="decay-subtitle" class="viz-subtitle">Performance across increasing spatial block holdout cell sizes</span>
+          </div>
+          <div class="viz-controls">
+            <div id="decay-metric-group" class="segmented" role="group" aria-label="Decay Metric">
+              <button type="button" data-decay-metric="rank" class="active">Mean Rank</button>
+              <button type="button" data-decay-metric="score">Mean Score</button>
+              <button type="button" data-decay-metric="reg">Reg R&sup2;</button>
+              <button type="button" data-decay-metric="cls">Cls Acc</button>
+            </div>
+            <div id="decay-scope-group" class="segmented hidden" role="group" aria-label="Dataset Scope"></div>
+            <button id="decay-reset-pins" class="btn viz-btn-sm hidden" type="button">Reset Pins</button>
+          </div>
+        </div>
+        <div id="decay-takeaway" class="viz-takeaway"></div>
+        <div class="viz-body">
+          <div id="decay-chart-wrap" class="viz-svg-wrap"></div>
+        </div>
+        <div id="decay-legend" class="viz-legend"></div>
+        <div id="decay-empty" class="empty-state hidden">
+          <h3>Insufficient spatial sweep splits</h3>
+          <p>Load a CSV containing Random and at least one Spatial block split to plot spatial decay curves.</p>
+        </div>
+      </div>
+
+      <div id="decay-table-card" class="viz-card">
+        <div class="viz-pane-table-header">
+          <span>Spatial Drop-Off &amp; Retention Summary</span>
+          <span style="font-family:var(--font-mono);text-transform:none;letter-spacing:0;">Click any row to pin/unpin curve above</span>
+        </div>
+        <div class="table-wrap">
+          <table id="decay-table">
+            <thead id="decay-thead"></thead>
+            <tbody id="decay-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Distribution Shift View -->
+    <section id="shift-section" class="viz-stack hidden">
+      <!-- Panel A: Random vs. Spatial Parity Scatter -->
+      <div class="viz-card">
+        <div class="viz-header">
+          <div class="viz-title-wrap">
+            <h2 class="viz-title">
+              <span class="viz-panel-tag">PANEL A</span>
+              Random vs. Spatial Parity (y = x)
+            </h2>
+            <span id="shift-spatial-subtitle" class="viz-subtitle">Distance below the parity diagonal measures spatial distribution shift</span>
+          </div>
+          <div class="viz-controls">
+            <label for="shift-scale-select" style="font-size:11.5px;color:var(--text-muted);">Target:</label>
+            <select id="shift-scale-select" class="select-input" aria-label="Target Spatial Scale"></select>
+            <div id="shift-metric-group" class="segmented" role="group" aria-label="Parity Metric">
+              <button type="button" data-shift-metric="all" class="active">All (floored)</button>
+              <button type="button" data-shift-metric="reg">Reg R&sup2;</button>
+              <button type="button" data-shift-metric="cls">Cls Acc</button>
+            </div>
+          </div>
+        </div>
+        <div id="shift-spatial-takeaway" class="viz-takeaway"></div>
+        <div id="shift-spatial-grid" class="viz-split-grid">
+          <div class="viz-pane-chart">
+            <div id="shift-parity-wrap" class="viz-svg-wrap"></div>
+          </div>
+          <div class="viz-pane-table">
+            <div class="viz-pane-table-header">
+              <span>Least Spatial Shift</span>
+              <span id="shift-spatial-count" style="font-family:var(--font-mono);text-transform:none;letter-spacing:0;"></span>
+            </div>
+            <div class="table-wrap">
+              <table id="shift-spatial-table">
+                <thead id="shift-spatial-thead"></thead>
+                <tbody id="shift-spatial-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <div id="shift-parity-legend" class="viz-legend"></div>
+        <div id="shift-spatial-empty" class="empty-state hidden">
+          <h3>Parity comparison unavailable</h3>
+          <p>Requires both a Random split and at least one Spatial block split on shared datasets.</p>
+        </div>
+      </div>
+
+      <!-- Panel B: Urban vs. Rural Generalization -->
+      <div class="viz-card">
+        <div class="viz-header">
+          <div class="viz-title-wrap">
+            <h2 class="viz-title">
+              <span class="viz-panel-tag">PANEL B</span>
+              Urban &harr; Rural Generalization
+            </h2>
+            <span id="shift-ur-subtitle" class="viz-subtitle">In-domain stratified vs. cross-domain urban/rural transfer</span>
+          </div>
+          <div id="shift-ur-controls" class="viz-controls">
+            <div id="shift-ur-agg-group" class="segmented" role="group" aria-label="Aggregation">
+              <button type="button" data-ur-agg="median" class="active">Median</button>
+              <button type="button" data-ur-agg="mean">Mean (floored)</button>
+            </div>
+            <div id="shift-ur-limit-group" class="segmented" role="group" aria-label="Row Limit">
+              <button type="button" data-ur-limit="15" class="active">Top 15</button>
+              <button type="button" data-ur-limit="0">All</button>
+            </div>
+          </div>
+        </div>
+        <div id="shift-ur-takeaway" class="viz-takeaway"></div>
+        <div id="shift-ur-content">
+          <div id="shift-ur-legend" class="viz-legend"></div>
+          <div class="viz-body">
+            <div id="shift-ur-chart-wrap" class="viz-svg-wrap"></div>
+          </div>
+          <div class="viz-pane-table-header" style="border-top:2px solid var(--border);">
+            <span>Urban / Rural Holdout Breakdown</span>
+            <span id="shift-ur-count" style="font-family:var(--font-mono);text-transform:none;letter-spacing:0;"></span>
+          </div>
+          <div class="table-wrap">
+            <table id="shift-ur-table">
+              <thead id="shift-ur-thead"></thead>
+              <tbody id="shift-ur-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div id="shift-ur-empty" class="empty-state hidden">
+          <h3>No urban / rural holdout splits in loaded CSV</h3>
+          <p>
+            Load a CoordBench CSV containing <code>rural_stratified</code>, <code>urban_stratified</code>,
+            <code>train_rural_test_urban</code>, and <code>train_urban_test_rural</code> splits to inspect cross-domain urban&harr;rural transfer.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Domain & Scale View -->
+    <section id="domain-section" class="viz-stack hidden">
+      <!-- Panel A: Domain Breakdown Heatmap / Matrix -->
+      <div class="viz-card">
+        <div class="viz-header">
+          <div class="viz-title-wrap">
+            <h2 class="viz-title">
+              <span class="viz-panel-tag">PANEL A</span>
+              Domain Performance Matrix (Env &middot; Land &middot; Socio)
+            </h2>
+            <span id="domain-heat-subtitle" class="viz-subtitle">Model strengths across Environment, Land Cover, and Socioeconomic benchmarks</span>
+          </div>
+          <div class="viz-controls">
+            <label for="domain-split-select" style="font-size:11.5px;color:var(--text-muted);">Split:</label>
+            <select id="domain-split-select" class="select-input" aria-label="Domain Split"></select>
+            <div id="domain-norm-group" class="segmented" role="group" aria-label="Color Scale">
+              <button type="button" data-domain-norm="column" class="active">Column Scale</button>
+              <button type="button" data-domain-norm="absolute">Absolute [0, 1]</button>
+            </div>
+            <div id="domain-limit-group" class="segmented" role="group" aria-label="Model Count">
+              <button type="button" data-domain-limit="15" class="active">Top 15</button>
+              <button type="button" data-domain-limit="0">All</button>
+            </div>
+          </div>
+        </div>
+        <div id="domain-heat-takeaway" class="viz-takeaway"></div>
+        <div class="viz-body">
+          <div id="domain-heat-wrap" class="viz-svg-wrap"></div>
+        </div>
+        <div id="domain-heat-empty" class="empty-state hidden">
+          <h3>No domain scores available</h3>
+          <p>Adjust active filters or select a different split.</p>
+        </div>
+      </div>
+
+      <!-- Panel B: Implicit Resolution vs. Spatial Generalization -->
+      <div class="viz-card">
+        <div class="viz-header">
+          <div class="viz-title-wrap">
+            <h2 class="viz-title">
+              <span class="viz-panel-tag">PANEL B</span>
+              Implicit Resolution (Half-Sill km) vs. Spatial Generalization
+            </h2>
+            <span id="domain-res-subtitle" class="viz-subtitle">Semivariogram characteristic scale (log10 km) vs. benchmark performance</span>
+          </div>
+          <div class="viz-controls">
+            <label for="res-split-select" style="font-size:11.5px;color:var(--text-muted);">Split:</label>
+            <select id="res-split-select" class="select-input" aria-label="Resolution Split"></select>
+            <div id="res-metric-group" class="segmented" role="group" aria-label="Resolution Metric">
+              <button type="button" data-res-metric="all" class="active">All (floored)</button>
+              <button type="button" data-res-metric="reg">Reg R&sup2;</button>
+              <button type="button" data-res-metric="cls">Cls Acc</button>
+              <button type="button" data-res-metric="rank">Mean Rank</button>
+            </div>
+          </div>
+        </div>
+        <div id="domain-res-takeaway" class="viz-takeaway"></div>
+        <div class="viz-body">
+          <div id="domain-res-wrap" class="viz-svg-wrap"></div>
+        </div>
+        <div id="domain-res-legend" class="viz-legend"></div>
+        <div id="domain-res-empty" class="empty-state hidden">
+          <h3>Implicit resolution metadata unavailable</h3>
+          <p>Could not match models with <code>results/implicit_resolution.csv</code> half-sill distances.</p>
+        </div>
       </div>
     </section>
 
@@ -966,6 +1635,8 @@
       </div>
     </footer>
   </div>
+
+  <div id="viz-tooltip" class="viz-tooltip hidden" role="tooltip"></div>
 
   <script>
     (() => {
@@ -1131,10 +1802,11 @@
       // --- State ---
       const state = {
         rawRows: [],
+        collapsed: [],
         resolutionByModel: new Map(),
         sourceLabel: '',
-        view: 'macro', // 'macro' | 'dataset'
-        splits: [], // [{ key, split, cellDeg, label }]
+        view: 'macro', // 'macro' | 'decay' | 'shift' | 'domain' | 'dataset'
+        splits: [], // [{ key, split, cellDeg, label, shortLabel }]
         selectedSplitKey: null,
         methods: [], // all unique methods in CSV
         activeMethods: new Set(), // empty = all
@@ -1142,6 +1814,29 @@
         macroSort: { col: 'rank', dir: 'asc' },
         selectedDataset: null,
         datasetSort: { col: null, dir: 'desc' },
+        pinnedEntries: new Set(), // entry_key values pinned across visual views
+        decay: {
+          metric: 'rank', // 'rank' | 'score' | 'reg' | 'cls'
+          scope: 'matched', // 'matched' | 'core'
+          sortCol: 'coarsest',
+          sortDir: 'asc',
+        },
+        shift: {
+          targetSplitKey: null,
+          metric: 'all', // 'all' | 'reg' | 'cls'
+          spatialSort: { col: 'spatial', dir: 'desc' },
+          urAgg: 'median', // 'median' | 'mean'
+          urLimit: 15,
+          urSort: { col: 'crossAvg', dir: 'desc' },
+        },
+        domain: {
+          splitKey: null,
+          norm: 'column', // 'column' | 'absolute'
+          limit: 15,
+          resSplitKey: null,
+          resMetric: 'all', // 'all' | 'reg' | 'cls' | 'rank'
+          lastMatrixExport: null,
+        },
       };
 
       // --- CSV Parser (RFC 4180 compliant) ---
@@ -1223,6 +1918,14 @@
         return `${s}::${deg}`;
       }
 
+      const URBAN_RURAL_SPLITS = [
+        'rural_stratified',
+        'urban_stratified',
+        'train_rural_test_urban',
+        'train_urban_test_rural',
+      ];
+      const URBAN_RURAL_SET = new Set(URBAN_RURAL_SPLITS);
+
       function splitLabel(split, cellDeg) {
         const s = String(split || 'unknown').toLowerCase();
         if (s === 'random') return 'Random';
@@ -1231,11 +1934,37 @@
           return deg > 0 ? `Spatial ${deg}\u00B0` : 'Spatial';
         }
         if (s === 'official') return 'Official';
+        if (s === 'rural_stratified') return 'Rural Stratified';
+        if (s === 'urban_stratified') return 'Urban Stratified';
+        if (s === 'train_rural_test_urban') return 'Rural\u2192Urban';
+        if (s === 'train_urban_test_rural') return 'Urban\u2192Rural';
         return s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
       }
 
+      function splitShortLabel(split, cellDeg) {
+        const s = String(split || 'unknown').toLowerCase();
+        if (s === 'random') return 'Random';
+        if (s === 'spatial') {
+          const deg = canonicalCellDeg(cellDeg);
+          return deg > 0 ? `${deg}\u00B0` : 'Spatial';
+        }
+        if (s === 'official') return 'Official';
+        if (s === 'rural_stratified') return 'Rural Strat';
+        if (s === 'urban_stratified') return 'Urban Strat';
+        if (s === 'train_rural_test_urban') return 'Rural\u2192Urban';
+        if (s === 'train_urban_test_rural') return 'Urban\u2192Rural';
+        return splitLabel(split, cellDeg);
+      }
+
       function compareSplits(a, b) {
-        const order = (s) => (s.split === 'random' ? 0 : s.split === 'spatial' ? 1 : s.split === 'official' ? 2 : 3);
+        const order = (s) => {
+          if (s.split === 'random') return 0;
+          if (s.split === 'spatial') return 1;
+          if (s.split === 'official') return 2;
+          const urIdx = URBAN_RURAL_SPLITS.indexOf(s.split);
+          if (urIdx !== -1) return 3 + urIdx;
+          return 10;
+        };
         const oa = order(a);
         const ob = order(b);
         if (oa !== ob) return oa - ob;
@@ -1372,9 +2101,12 @@
       }
 
       function computeMacroLeaderboard(collapsed, splitKeySelected) {
-        // Match leaderboard.py: include selected split plus 'official' rows if present
+        // Match leaderboard.py: only random and spatial splits include 'official' rows;
+        // urban/rural and official splits stay pure.
+        const selectedSplitName = String(splitKeySelected || '').split('::')[0];
+        const includeOfficial = selectedSplitName === 'random' || selectedSplitName === 'spatial';
         const splitRows = collapsed.filter(
-          (r) => r.split_key === splitKeySelected || r.split === 'official'
+          (r) => r.split_key === splitKeySelected || (includeOfficial && r.split === 'official')
         );
         // Deduplicate if an entry has both selected split and official for same dataset (prefer selected split)
         const dedup = new Map();
@@ -1423,10 +2155,12 @@
           let e = byEntry.get(r.entry_key);
           if (!e) {
             e = {
+              entry_key: r.entry_key,
               model_name: r.model_name,
               method: r.method,
               feature_dim: r.feature_dim,
               ranks: [],
+              allScores: [],
               regScores: [],
               clsScores: [],
               envScores: [],
@@ -1438,6 +2172,7 @@
           }
           if (r.feature_dim > e.feature_dim) e.feature_dim = r.feature_dim;
           e.ranks.push(rowRank.get(r));
+          e.allScores.push(r.score);
           if (r.metric_name === 'r2' || r.task_type === 'regression') e.regScores.push(r.score);
           if (r.metric_name === 'accuracy' || r.task_type === 'classification') e.clsScores.push(r.score);
           if (r.family === 'env') e.envScores.push(r.score);
@@ -1451,6 +2186,7 @@
         for (const e of byEntry.values()) {
           const res = state.resolutionByModel.get(e.model_name) || null;
           rows.push({
+            entry_key: e.entry_key,
             model_name: e.model_name,
             display_name: formatModelName(e.model_name, e.method),
             method: e.method,
@@ -1458,6 +2194,7 @@
             halfSillKm: res ? res.half_sill_km : null,
             resolution: res,
             meanRank: mean(e.ranks),
+            meanAll: mean(e.allScores),
             overallReg: mean(e.regScores),
             overallCls: mean(e.clsScores),
             envScore: mean(e.envScores),
@@ -1569,8 +2306,7 @@
         statusSource: document.getElementById('status-source'),
         statsPills: document.getElementById('stats-pills'),
         banner: document.getElementById('banner'),
-        tabMacro: document.getElementById('tab-macro'),
-        tabDataset: document.getElementById('tab-dataset'),
+        viewTabs: Array.from(document.querySelectorAll('[data-view]')),
         splitWrap: document.getElementById('split-selector-wrap'),
         searchInput: document.getElementById('search-input'),
         methodPills: document.getElementById('method-pills'),
@@ -1578,6 +2314,57 @@
         macroTable: document.getElementById('macro-table'),
         macroTbody: document.getElementById('macro-tbody'),
         macroEmpty: document.getElementById('macro-empty'),
+        decaySection: document.getElementById('decay-section'),
+        decaySubtitle: document.getElementById('decay-subtitle'),
+        decayMetricGroup: document.getElementById('decay-metric-group'),
+        decayScopeGroup: document.getElementById('decay-scope-group'),
+        decayResetPins: document.getElementById('decay-reset-pins'),
+        decayTakeaway: document.getElementById('decay-takeaway'),
+        decayChartWrap: document.getElementById('decay-chart-wrap'),
+        decayLegend: document.getElementById('decay-legend'),
+        decayEmpty: document.getElementById('decay-empty'),
+        decayTableCard: document.getElementById('decay-table-card'),
+        decayThead: document.getElementById('decay-thead'),
+        decayTbody: document.getElementById('decay-tbody'),
+        shiftSection: document.getElementById('shift-section'),
+        shiftScaleSelect: document.getElementById('shift-scale-select'),
+        shiftMetricGroup: document.getElementById('shift-metric-group'),
+        shiftSpatialSubtitle: document.getElementById('shift-spatial-subtitle'),
+        shiftSpatialTakeaway: document.getElementById('shift-spatial-takeaway'),
+        shiftSpatialGrid: document.getElementById('shift-spatial-grid'),
+        shiftParityWrap: document.getElementById('shift-parity-wrap'),
+        shiftParityLegend: document.getElementById('shift-parity-legend'),
+        shiftSpatialCount: document.getElementById('shift-spatial-count'),
+        shiftSpatialThead: document.getElementById('shift-spatial-thead'),
+        shiftSpatialTbody: document.getElementById('shift-spatial-tbody'),
+        shiftSpatialEmpty: document.getElementById('shift-spatial-empty'),
+        shiftUrSubtitle: document.getElementById('shift-ur-subtitle'),
+        shiftUrControls: document.getElementById('shift-ur-controls'),
+        shiftUrAggGroup: document.getElementById('shift-ur-agg-group'),
+        shiftUrLimitGroup: document.getElementById('shift-ur-limit-group'),
+        shiftUrTakeaway: document.getElementById('shift-ur-takeaway'),
+        shiftUrContent: document.getElementById('shift-ur-content'),
+        shiftUrLegend: document.getElementById('shift-ur-legend'),
+        shiftUrChartWrap: document.getElementById('shift-ur-chart-wrap'),
+        shiftUrCount: document.getElementById('shift-ur-count'),
+        shiftUrThead: document.getElementById('shift-ur-thead'),
+        shiftUrTbody: document.getElementById('shift-ur-tbody'),
+        shiftUrEmpty: document.getElementById('shift-ur-empty'),
+        domainSection: document.getElementById('domain-section'),
+        domainSplitSelect: document.getElementById('domain-split-select'),
+        domainNormGroup: document.getElementById('domain-norm-group'),
+        domainLimitGroup: document.getElementById('domain-limit-group'),
+        domainHeatSubtitle: document.getElementById('domain-heat-subtitle'),
+        domainHeatTakeaway: document.getElementById('domain-heat-takeaway'),
+        domainHeatWrap: document.getElementById('domain-heat-wrap'),
+        domainHeatEmpty: document.getElementById('domain-heat-empty'),
+        resSplitSelect: document.getElementById('res-split-select'),
+        resMetricGroup: document.getElementById('res-metric-group'),
+        domainResSubtitle: document.getElementById('domain-res-subtitle'),
+        domainResTakeaway: document.getElementById('domain-res-takeaway'),
+        domainResWrap: document.getElementById('domain-res-wrap'),
+        domainResLegend: document.getElementById('domain-res-legend'),
+        domainResEmpty: document.getElementById('domain-res-empty'),
         datasetSection: document.getElementById('dataset-section'),
         datasetSelect: document.getElementById('dataset-select'),
         datasetMeta: document.getElementById('dataset-meta'),
@@ -1587,6 +2374,7 @@
         fileInput: document.getElementById('csv-file-input'),
         copyMdBtn: document.getElementById('copy-md-btn'),
         themeToggle: document.getElementById('theme-toggle'),
+        tooltip: document.getElementById('viz-tooltip'),
         thRegN: document.getElementById('th-reg-n'),
         thClsN: document.getElementById('th-cls-n'),
         thEnvN: document.getElementById('th-env-n'),
@@ -1648,19 +2436,55 @@
           return;
         }
         el.splitWrap.classList.remove('hidden');
-        for (const sp of state.splits) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.textContent = sp.label;
-          if (sp.key === state.selectedSplitKey) btn.classList.add('active');
-          btn.addEventListener('click', () => {
-            state.selectedSplitKey = sp.key;
-            renderSplitSelector();
-            renderStatsPills(collapseDatasetScores(state.rawRows));
-            renderMacro();
-          });
-          el.splitWrap.appendChild(btn);
-        }
+
+        // Organize splits into logical groups with subtle dividers so up to 12+ splits wrap cleanly
+        const groups = [
+          { label: '', items: state.splits.filter((s) => s.split === 'random') },
+          { label: 'Spatial', items: state.splits.filter((s) => s.split === 'spatial') },
+          { label: '', items: state.splits.filter((s) => s.split === 'official') },
+          { label: 'Urban/Rural', items: state.splits.filter((s) => URBAN_RURAL_SET.has(s.split)) },
+          {
+            label: 'Other',
+            items: state.splits.filter(
+              (s) => s.split !== 'random' && s.split !== 'spatial' && s.split !== 'official' && !URBAN_RURAL_SET.has(s.split)
+            ),
+          },
+        ].filter((g) => g.items.length > 0);
+
+        groups.forEach((grp, gIdx) => {
+          if (gIdx > 0) {
+            const div = document.createElement('span');
+            div.className = 'split-group-divider';
+            div.setAttribute('aria-hidden', 'true');
+            el.splitWrap.appendChild(div);
+          }
+          const grpEl = document.createElement('div');
+          grpEl.className = 'split-group';
+          if (grp.label) {
+            const lbl = document.createElement('span');
+            lbl.className = 'split-group-label';
+            lbl.textContent = grp.label;
+            grpEl.appendChild(lbl);
+          }
+          const seg = document.createElement('div');
+          seg.className = 'segmented';
+          for (const sp of grp.items) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = grp.label ? sp.shortLabel : sp.label;
+            btn.title = sp.label;
+            if (sp.key === state.selectedSplitKey) btn.classList.add('active');
+            btn.addEventListener('click', () => {
+              state.selectedSplitKey = sp.key;
+              renderSplitSelector();
+              renderStatsPills(state.collapsed);
+              renderMacro();
+            });
+            seg.appendChild(btn);
+          }
+          grpEl.appendChild(seg);
+          el.splitWrap.appendChild(grpEl);
+        });
       }
 
       function renderMethodPills() {
@@ -1769,7 +2593,7 @@
       }
 
       function renderMacro() {
-        const collapsed = collapseDatasetScores(state.rawRows);
+        const collapsed = state.collapsed;
         const { rows: allRows, counts } = computeMacroLeaderboard(collapsed, state.selectedSplitKey);
 
         el.thRegN.textContent = counts.reg ? `n=${counts.reg}` : '';
@@ -1851,7 +2675,7 @@
       }
 
       function renderDatasetView() {
-        const collapsed = collapseDatasetScores(state.rawRows);
+        const collapsed = state.collapsed;
         const dsName = state.selectedDataset;
         if (!dsName) {
           el.datasetThead.innerHTML = '';
@@ -1877,6 +2701,7 @@
               split: r.split,
               cellDeg: r.cell_deg,
               label: splitLabel(r.split, r.cell_deg),
+              shortLabel: splitShortLabel(r.split, r.cell_deg),
             });
           }
         }
@@ -1944,10 +2769,10 @@
           return a.model_name.localeCompare(b.model_name);
         });
 
-        // Build thead
+        // Build thead (sticky Rank + Model columns for wide multi-split tables)
         el.datasetThead.innerHTML = `<tr>
-          <th class="left" style="cursor:default;">Rank</th>
-          <th class="left ${col === 'model_name' ? 'sorted' : ''}" data-ds-sort="model_name">
+          <th class="left sticky-col-1" style="cursor:default;">Rank</th>
+          <th class="left sticky-col-2 ${col === 'model_name' ? 'sorted' : ''}" data-ds-sort="model_name">
             Model <span class="sort-arrow">${col === 'model_name' ? (dir === 'asc' ? '\u25B2' : '\u25BC') : '\u21C5'}</span>
           </th>
           <th class="left ${col === 'method' ? 'sorted' : ''}" data-ds-sort="method">
@@ -1960,8 +2785,9 @@
             .map((sp) => {
               const isSorted = col === sp.key;
               const arrow = isSorted ? (dir === 'asc' ? '\u25B2' : '\u25BC') : '\u21C5';
-              return `<th class="${isSorted ? 'sorted' : ''}" data-ds-sort="${escapeHtml(sp.key)}">
-                ${escapeHtml(sp.label)} <span class="sort-arrow">${arrow}</span>
+              const headerText = sp.split === 'spatial' ? `Spatial ${sp.cellDeg}\u00B0` : sp.shortLabel || sp.label;
+              return `<th class="${isSorted ? 'sorted' : ''}" data-ds-sort="${escapeHtml(sp.key)}" title="${escapeHtml(sp.label)}">
+                ${escapeHtml(headerText)} <span class="sort-arrow">${arrow}</span>
                 <span class="th-sub">mean &plusmn; std</span>
               </th>`;
             })
@@ -2019,8 +2845,8 @@
               .join('');
 
             return `<tr>
-              <td class="left rank-cell ${rankCls}">#${rank}</td>
-              <td class="left"><span class="model-name" title="${escapeHtml(e.model_name)}">${escapeHtml(e.display_name)}</span></td>
+              <td class="left sticky-col-1 rank-cell ${rankCls}">#${rank}</td>
+              <td class="left sticky-col-2"><span class="model-name" title="${escapeHtml(e.model_name)}">${escapeHtml(e.display_name)}</span></td>
               <td class="left"><span class="method-badge ${methodBadgeClass(e.method)}">${escapeHtml(e.method)}</span></td>
               <td class="${e.feature_dim ? '' : 'muted'}">${fmtDim(e.feature_dim)}</td>
               ${splitCells}
@@ -2029,16 +2855,2101 @@
           .join('');
       }
 
-      function renderCurrentView() {
-        if (state.view === 'macro') {
-          el.macroSection.classList.remove('hidden');
-          el.datasetSection.classList.add('hidden');
-          renderSplitSelector();
-          renderMacro();
+      // =========================================================================
+      // Pure-SVG Scientific Chart Engine & Statistical Helpers
+      // =========================================================================
+
+      const SERIES_PALETTE = [
+        { color: 'var(--mint)', shape: 'circle', hollow: false },
+        { color: 'var(--cyan)', shape: 'square', hollow: false },
+        { color: 'var(--amber)', shape: 'diamond', hollow: false },
+        { color: 'var(--violet)', shape: 'triangle', hollow: false },
+        { color: 'var(--danger)', shape: 'circle', hollow: true },
+        { color: 'var(--rose)', shape: 'square', hollow: true },
+        { color: 'var(--cyan)', shape: 'diamond', hollow: true },
+        { color: 'var(--mint)', shape: 'triangle', hollow: true },
+      ];
+
+      function methodVisual(method) {
+        const m = String(method || '').toLowerCase();
+        if (m === 'chunked') return { color: 'var(--violet)', shape: 'diamond', hollow: false, label: 'chunked' };
+        if (m === 'idw') return { color: 'var(--amber)', shape: 'square', hollow: false, label: 'idw' };
+        if (m === 'kriging') return { color: 'var(--amber)', shape: 'square', hollow: true, label: 'kriging' };
+        if (m === 'linear') return { color: 'var(--cyan)', shape: 'circle', hollow: false, label: 'linear' };
+        return { color: 'var(--text-muted)', shape: 'triangle', hollow: false, label: m };
+      }
+
+      function markerSvg(shape, cx, cy, r, color, hollow, extraAttrs = '') {
+        const fill = hollow ? 'var(--surface)' : color;
+        const stroke = hollow ? color : 'var(--surface)';
+        const sw = hollow ? 1.8 : 0.9;
+        const x = Number(cx).toFixed(2);
+        const y = Number(cy).toFixed(2);
+        if (shape === 'square') {
+          const s = r * 1.75;
+          return `<rect x="${(cx - s / 2).toFixed(2)}" y="${(cy - s / 2).toFixed(2)}" width="${s.toFixed(2)}" height="${s.toFixed(2)}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" ${extraAttrs}/>`;
+        }
+        if (shape === 'diamond') {
+          const d = r * 1.3;
+          const pts = `${x},${(cy - d).toFixed(2)} ${(cx + d).toFixed(2)},${y} ${x},${(cy + d).toFixed(2)} ${(cx - d).toFixed(2)},${y}`;
+          return `<polygon points="${pts}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" ${extraAttrs}/>`;
+        }
+        if (shape === 'triangle') {
+          const h = r * 1.35;
+          const w = r * 1.25;
+          const pts = `${x},${(cy - h).toFixed(2)} ${(cx + w).toFixed(2)},${(cy + h * 0.78).toFixed(2)} ${(cx - w).toFixed(2)},${(cy + h * 0.78).toFixed(2)}`;
+          return `<polygon points="${pts}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" ${extraAttrs}/>`;
+        }
+        return `<circle cx="${x}" cy="${y}" r="${r.toFixed(2)}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" ${extraAttrs}/>`;
+      }
+
+      function legendGlyphSvg(style, size = 12) {
+        const c = size / 2;
+        return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true" style="display:inline-block;flex-shrink:0;">${markerSvg(
+          style.shape,
+          c,
+          c,
+          size * 0.34,
+          style.color,
+          style.hollow
+        )}</svg>`;
+      }
+
+      function meanArr(arr) {
+        return arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null;
+      }
+
+      function medianArr(arr) {
+        if (!arr.length) return null;
+        const s = arr.slice().sort((a, b) => a - b);
+        const mid = Math.floor(s.length / 2);
+        return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+      }
+
+      function pearsonCorr(xs, ys) {
+        const n = xs.length;
+        if (n < 3) return null;
+        const mx = meanArr(xs);
+        const my = meanArr(ys);
+        let num = 0;
+        let dx2 = 0;
+        let dy2 = 0;
+        for (let i = 0; i < n; i++) {
+          const dx = xs[i] - mx;
+          const dy = ys[i] - my;
+          num += dx * dy;
+          dx2 += dx * dx;
+          dy2 += dy * dy;
+        }
+        const denom = Math.sqrt(dx2 * dy2);
+        return denom > 1e-12 ? num / denom : null;
+      }
+
+      function spearmanCorr(xs, ys) {
+        const n = xs.length;
+        if (n < 3) return null;
+        const rankVec = (vals) => {
+          const idx = vals.map((v, i) => ({ v, i })).sort((a, b) => a.v - b.v);
+          const out = new Array(n);
+          let i = 0;
+          while (i < n) {
+            let j = i;
+            while (j + 1 < n && idx[j + 1].v === idx[i].v) j++;
+            const avg = (i + j) / 2 + 1;
+            for (let k = i; k <= j; k++) out[idx[k].i] = avg;
+            i = j + 1;
+          }
+          return out;
+        };
+        return pearsonCorr(rankVec(xs), rankVec(ys));
+      }
+
+      function linearSlope(xs, ys) {
+        const n = xs.length;
+        if (n < 2) return null;
+        const mx = meanArr(xs);
+        const my = meanArr(ys);
+        let num = 0;
+        let den = 0;
+        for (let i = 0; i < n; i++) {
+          const dx = xs[i] - mx;
+          num += dx * (ys[i] - my);
+          den += dx * dx;
+        }
+        return den > 1e-12 ? num / den : null;
+      }
+
+      function niceTicks(minVal, maxVal, targetCount = 5, integerOnly = false) {
+        let lo = minVal;
+        let hi = maxVal;
+        if (!Number.isFinite(lo) || !Number.isFinite(hi)) return { min: 0, max: 1, ticks: [0, 0.5, 1] };
+        if (Math.abs(hi - lo) < 1e-9) {
+          lo -= 0.5;
+          hi += 0.5;
+        }
+        const rawStep = (hi - lo) / Math.max(2, targetCount);
+        const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+        const norm = rawStep / mag;
+        let step;
+        if (norm <= 1.2) step = 1 * mag;
+        else if (norm <= 2.2) step = 2 * mag;
+        else if (norm <= 3.2) step = 2.5 * mag;
+        else if (norm <= 6.5) step = 5 * mag;
+        else step = 10 * mag;
+        if (integerOnly) step = Math.max(1, Math.round(step));
+
+        const dMin = Math.floor(lo / step) * step;
+        const dMax = Math.ceil(hi / step) * step;
+        const ticks = [];
+        const maxSteps = 20;
+        for (let i = 0; i <= maxSteps; i++) {
+          const t = dMin + i * step;
+          if (t > dMax + step * 1e-6) break;
+          ticks.push(Number(t.toPrecision(10)));
+        }
+        return { min: dMin, max: dMax, ticks };
+      }
+
+      function fmtTick(val, isRank = false) {
+        if (isRank) return `#${Math.round(val)}`;
+        if (Math.abs(val) < 1e-9) return '0';
+        if (Math.abs(val) >= 100) return String(Math.round(val));
+        if (Math.abs(val - Math.round(val)) < 1e-6) return String(Math.round(val));
+        const s = val.toFixed(2).replace(/0$/, '');
+        return s;
+      }
+
+      function fmtSigned(val, decimals = 3) {
+        if (val === null || val === undefined || !Number.isFinite(val)) return '\u2014';
+        const sign = val > 1e-9 ? '+' : val < -1e-9 ? '\u2212' : '';
+        return `${sign}${Math.abs(val).toFixed(decimals)}`;
+      }
+
+      function fmtPct(val) {
+        if (val === null || val === undefined || !Number.isFinite(val)) return '\u2014';
+        return `${val.toFixed(1)}%`;
+      }
+
+      function deltaClass(val, higherIsBetter = true, goodThresh = -0.05, badThresh = -0.15) {
+        if (val === null || val === undefined || !Number.isFinite(val)) return 'muted';
+        const v = higherIsBetter ? val : -val;
+        if (v >= goodThresh) return 'delta-good';
+        if (v <= badThresh) return 'delta-bad';
+        return 'delta-mid';
+      }
+
+      // 1D vertical label collision-avoidance (for direct right-end line labels)
+      function resolveLabelY(items, minGap, yMin, yMax) {
+        if (items.length === 0) return [];
+        const sorted = items.map((d) => ({ ...d, y: Math.max(yMin, Math.min(yMax, d.targetY)) }));
+        sorted.sort((a, b) => a.y - b.y);
+        for (let iter = 0; iter < 16; iter++) {
+          for (let i = 1; i < sorted.length; i++) {
+            const overlap = sorted[i - 1].y + minGap - sorted[i].y;
+            if (overlap > 0) {
+              sorted[i - 1].y -= overlap * 0.5;
+              sorted[i].y += overlap * 0.5;
+            }
+          }
+          for (let i = 0; i < sorted.length; i++) {
+            sorted[i].y = Math.max(yMin, Math.min(yMax, sorted[i].y));
+          }
+          // Forward sweep clamp
+          for (let i = 1; i < sorted.length; i++) {
+            if (sorted[i].y < sorted[i - 1].y + minGap) {
+              sorted[i].y = sorted[i - 1].y + minGap;
+            }
+          }
+          // Backward sweep if overflowed bottom
+          if (sorted[sorted.length - 1].y > yMax) {
+            sorted[sorted.length - 1].y = yMax;
+            for (let i = sorted.length - 2; i >= 0; i--) {
+              if (sorted[i].y > sorted[i + 1].y - minGap) {
+                sorted[i].y = sorted[i + 1].y - minGap;
+              }
+            }
+          }
+        }
+        return sorted;
+      }
+
+      // 2D direct label relaxation (for scatter plots — avoids label-label AND label-point collisions)
+      function resolveLabel2D(items, bounds, allPoints = []) {
+        const placed = items.map((d, idx) => {
+          const w = Math.max(36, d.text.length * 6.5 + 10);
+          const h = 15;
+          const placeLeft = d.px + 10 + w > bounds.right;
+          const x = placeLeft ? d.px - 10 - w : d.px + 10;
+          const y = d.py - h / 2 + (idx % 2 === 0 ? -6 : 6);
+          return { ...d, w, h, x, y };
+        });
+
+        for (let iter = 0; iter < 48; iter++) {
+          // Pairwise box repulsion
+          for (let i = 0; i < placed.length; i++) {
+            for (let j = i + 1; j < placed.length; j++) {
+              const a = placed[i];
+              const b = placed[j];
+              const dx = (a.x + a.w / 2) - (b.x + b.w / 2);
+              const dy = (a.y + a.h / 2) - (b.y + b.h / 2);
+              const ox = (a.w + b.w) / 2 + 5 - Math.abs(dx);
+              const oy = (a.h + b.h) / 2 + 4 - Math.abs(dy);
+              if (ox > 0 && oy > 0) {
+                if (oy <= ox) {
+                  const shift = (oy / 2 + 0.8) * (dy >= 0 ? 1 : -1);
+                  a.y += shift;
+                  b.y -= shift;
+                } else {
+                  const shift = (ox / 2 + 0.8) * (dx >= 0 ? 1 : -1);
+                  a.x += shift;
+                  b.x -= shift;
+                }
+              }
+            }
+          }
+          // Repel from nearby scatter point centers so labels stay clear of dots
+          for (const a of placed) {
+            for (const pt of allPoints) {
+              const cx = a.x + a.w / 2;
+              const cy = a.y + a.h / 2;
+              const dx = cx - pt.px;
+              const dy = cy - pt.py;
+              const ox = a.w / 2 + 8 - Math.abs(dx);
+              const oy = a.h / 2 + 7 - Math.abs(dy);
+              if (ox > 0 && oy > 0) {
+                if (oy <= ox) {
+                  a.y += (oy + 0.6) * (dy >= 0 ? 1 : -1);
+                } else {
+                  a.x += (ox + 0.6) * (dx >= 0 ? 1 : -1);
+                }
+              }
+            }
+          }
+          // Gentle tether back to anchor point & clamp to plot bounds
+          for (const a of placed) {
+            const prefX = a.px + 10 + a.w <= bounds.right ? a.px + 10 : a.px - 10 - a.w;
+            a.x += (prefX - a.x) * 0.045;
+            a.y += (a.py - a.h / 2 - a.y) * 0.04;
+            a.x = Math.max(bounds.left, Math.min(bounds.right - a.w, a.x));
+            a.y = Math.max(bounds.top, Math.min(bounds.bottom - a.h, a.y));
+          }
+        }
+        return placed;
+      }
+
+      // Linearized sRGB contrast helper (per research-paper-figures house style)
+      function hexToRgb(hex) {
+        const clean = hex.replace('#', '');
+        const n = parseInt(clean, 16);
+        return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+      }
+      function rgbToHex(r, g, b) {
+        return '#' + [r, g, b].map((c) => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, '0')).join('');
+      }
+      function relLuminance(r, g, b) {
+        const lin = [r, g, b].map((c) => {
+          const s = c / 255;
+          return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+      }
+      function sampleHeatmapColor(t, isLight) {
+        const clamped = Math.max(0, Math.min(1, t));
+        const stops = isLight
+          ? ['#eaefe5', '#c5dceb', '#4c99c4', '#15803d']
+          : ['#162030', '#183f5b', '#0d7e94', '#22c55e'];
+        const scaled = clamped * (stops.length - 1);
+        const idx = Math.min(stops.length - 2, Math.floor(scaled));
+        const frac = scaled - idx;
+        const c0 = hexToRgb(stops[idx]);
+        const c1 = hexToRgb(stops[idx + 1]);
+        const r = c0[0] + (c1[0] - c0[0]) * frac;
+        const g = c0[1] + (c1[1] - c0[1]) * frac;
+        const b = c0[2] + (c1[2] - c0[2]) * frac;
+        const bg = rgbToHex(r, g, b);
+        const L = relLuminance(r, g, b);
+        const darkText = '#0b1218';
+        const lightText = '#f8fafc';
+        const contrastDark = (L + 0.05) / (0.005 + 0.05);
+        const contrastLight = (0.95 + 0.05) / (L + 0.05);
+        return { bg, fg: contrastDark >= contrastLight ? darkText : lightText };
+      }
+
+      // Floating CRT/LCD Tooltip
+      function showTooltip(evt, html) {
+        el.tooltip.innerHTML = html;
+        el.tooltip.classList.remove('hidden');
+        positionTooltip(evt);
+      }
+      function positionTooltip(evt) {
+        if (el.tooltip.classList.contains('hidden')) return;
+        const pad = 14;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const rect = el.tooltip.getBoundingClientRect();
+        let left = evt.clientX + pad;
+        let top = evt.clientY + pad;
+        if (left + rect.width > vw - 10) left = evt.clientX - rect.width - pad;
+        if (top + rect.height > vh - 10) top = evt.clientY - rect.height - pad;
+        el.tooltip.style.left = `${Math.max(8, left)}px`;
+        el.tooltip.style.top = `${Math.max(8, top)}px`;
+      }
+      function hideTooltip() {
+        el.tooltip.classList.add('hidden');
+      }
+
+      function togglePinEntry(entryKey) {
+        if (state.pinnedEntries.has(entryKey)) {
+          state.pinnedEntries.delete(entryKey);
         } else {
-          el.macroSection.classList.add('hidden');
-          el.datasetSection.classList.remove('hidden');
-          renderSplitSelector();
+          state.pinnedEntries.add(entryKey);
+        }
+        renderCurrentView();
+      }
+
+      function populateSplitSelect(selectEl, splits, currentVal, defaultFinder) {
+        selectEl.innerHTML = '';
+        for (const sp of splits) {
+          const opt = document.createElement('option');
+          opt.value = sp.key;
+          opt.textContent = sp.label;
+          selectEl.appendChild(opt);
+        }
+        let chosen = currentVal && splits.some((s) => s.key === currentVal) ? currentVal : null;
+        if (!chosen && splits.length > 0) {
+          const def = defaultFinder ? defaultFinder(splits) : splits[0];
+          chosen = (def || splits[0]).key;
+        }
+        if (chosen) selectEl.value = chosen;
+        return chosen;
+      }
+
+      // =========================================================================
+      // VIEW 2: Spatial Decay (MIND Spatial Cell-Size Generalization Sweep)
+      // =========================================================================
+
+      function filterRowsByMetric(rows, metric) {
+        if (metric === 'reg') return rows.filter((r) => r.metric_name === 'r2' || r.task_type === 'regression');
+        if (metric === 'cls') return rows.filter((r) => r.metric_name === 'accuracy' || r.task_type === 'classification');
+        return rows;
+      }
+
+      function computeSweepData(collapsed, sweepSplits, metric) {
+        // Compute exact dataset intersection across all splits in sweepSplits
+        const filteredRows = filterRowsByMetric(collapsed, metric);
+        const dsPerSplit = sweepSplits.map((sp) => {
+          const s = new Set();
+          for (const r of filteredRows) {
+            if (r.split_key === sp.key) s.add(r.dataset);
+          }
+          return s;
+        });
+
+        let matchedDatasets = new Set();
+        if (dsPerSplit.length > 0) {
+          matchedDatasets = new Set(dsPerSplit[0]);
+          for (let i = 1; i < dsPerSplit.length; i++) {
+            for (const ds of Array.from(matchedDatasets)) {
+              if (!dsPerSplit[i].has(ds)) matchedDatasets.delete(ds);
+            }
+          }
+        }
+        if (matchedDatasets.size === 0) {
+          return { series: [], matchedDatasets: new Set(), splits: sweepSplits };
+        }
+
+        // Index rows by split -> dataset for rank computation
+        const entryMeta = new Map();
+        const perSplitDataset = new Map(); // split_key -> Map(dataset -> rows[])
+        for (const sp of sweepSplits) perSplitDataset.set(sp.key, new Map());
+
+        for (const r of filteredRows) {
+          if (!perSplitDataset.has(r.split_key) || !matchedDatasets.has(r.dataset)) continue;
+          const dsMap = perSplitDataset.get(r.split_key);
+          if (!dsMap.has(r.dataset)) dsMap.set(r.dataset, []);
+          dsMap.get(r.dataset).push(r);
+          if (!entryMeta.has(r.entry_key)) {
+            entryMeta.set(r.entry_key, {
+              entry_key: r.entry_key,
+              model_name: r.model_name,
+              display_name: formatModelName(r.model_name, r.method),
+              method: r.method,
+              feature_dim: r.feature_dim,
+            });
+          }
+        }
+
+        // Compute per-entry value at each split
+        const entrySplitVals = new Map(); // entry_key -> Map(split_key -> { val, n })
+        for (const ek of entryMeta.keys()) entrySplitVals.set(ek, new Map());
+
+        for (const sp of sweepSplits) {
+          const dsMap = perSplitDataset.get(sp.key);
+          const accum = new Map(); // entry_key -> number[]
+          for (const list of dsMap.values()) {
+            if (metric === 'rank') {
+              const rmap = assignAverageRanks(list, (x) => x.score);
+              for (const [item, rk] of rmap.entries()) {
+                if (!accum.has(item.entry_key)) accum.set(item.entry_key, []);
+                accum.get(item.entry_key).push(rk);
+              }
+            } else {
+              for (const item of list) {
+                if (!accum.has(item.entry_key)) accum.set(item.entry_key, []);
+                accum.get(item.entry_key).push(item.score);
+              }
+            }
+          }
+          for (const [ek, vals] of accum.entries()) {
+            entrySplitVals.get(ek).set(sp.key, { val: meanArr(vals), n: vals.length });
+          }
+        }
+
+        const randSplit = sweepSplits.find((s) => s.split === 'random') || null;
+        const spatialSplits = sweepSplits.filter((s) => s.split === 'spatial');
+        const finestSpatial = spatialSplits[0] || null;
+        const coarsestSpatial = spatialSplits[spatialSplits.length - 1] || null;
+
+        const series = [];
+        for (const meta of entryMeta.values()) {
+          if (!matchesFilters(meta)) continue;
+          const vMap = entrySplitVals.get(meta.entry_key);
+          const points = sweepSplits.map((sp, idx) => {
+            const rec = vMap.get(sp.key);
+            return {
+              idx,
+              splitKey: sp.key,
+              label: sp.shortLabel,
+              fullLabel: sp.label,
+              cellDeg: sp.cellDeg,
+              val: rec ? rec.val : null,
+              n: rec ? rec.n : 0,
+            };
+          });
+          const validPts = points.filter((p) => p.val !== null);
+          if (validPts.length < 2) continue;
+
+          const randVal = randSplit ? (vMap.get(randSplit.key)?.val ?? null) : null;
+          const finestVal = finestSpatial ? (vMap.get(finestSpatial.key)?.val ?? null) : null;
+          const coarsestVal = coarsestSpatial ? (vMap.get(coarsestSpatial.key)?.val ?? null) : null;
+
+          // Absolute drop and retention
+          const absDrop = randVal !== null && coarsestVal !== null ? coarsestVal - randVal : null;
+          let retention = null;
+          if (metric !== 'rank' && randVal !== null && coarsestVal !== null && randVal > 0.01) {
+            retention = (coarsestVal / randVal) * 100;
+          }
+
+          // Decay slope per log2(deg) across spatial splits (deg > 0)
+          const xs = [];
+          const ys = [];
+          for (const p of points) {
+            if (p.cellDeg > 0 && p.val !== null) {
+              xs.push(Math.log2(p.cellDeg));
+              ys.push(p.val);
+            }
+          }
+          const slope = xs.length >= 2 ? linearSlope(xs, ys) : null;
+
+          series.push({
+            ...meta,
+            points,
+            randVal,
+            finestVal,
+            coarsestVal,
+            absDrop,
+            retention,
+            slope,
+          });
+        }
+
+        // Canonical ranking by coarsest spatial split (or last valid point)
+        const isRank = metric === 'rank';
+        series.sort((a, b) => {
+          const va = a.coarsestVal ?? (isRank ? 999 : -999);
+          const vb = b.coarsestVal ?? (isRank ? 999 : -999);
+          return isRank ? va - vb : vb - va;
+        });
+
+        return {
+          series,
+          matchedDatasets,
+          splits: sweepSplits,
+          randSplit,
+          finestSpatial,
+          coarsestSpatial,
+        };
+      }
+
+      function renderDecayView() {
+        hideTooltip();
+        const collapsed = state.collapsed;
+        const metric = state.decay.metric;
+        const isRank = metric === 'rank';
+
+        // Sync metric toggle button styles
+        el.decayMetricGroup.querySelectorAll('button').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.decayMetric === metric);
+        });
+
+        // Discover sweep splits: random + all spatial splits in ascending cell_deg order
+        const allSweepSplits = state.splits.filter((s) => s.split === 'random' || s.split === 'spatial');
+        const spatialOnly = allSweepSplits.filter((s) => s.split === 'spatial');
+        if (allSweepSplits.length < 2 || spatialOnly.length === 0) {
+          el.decayChartWrap.innerHTML = '';
+          el.decayLegend.innerHTML = '';
+          el.decayTakeaway.innerHTML = '';
+          el.decayEmpty.classList.remove('hidden');
+          el.decayTableCard.classList.add('hidden');
+          el.decayScopeGroup.classList.add('hidden');
+          return;
+        }
+
+        // Check if core (Random, 10°, 20°) covers strictly more datasets than full sweep
+        const coreSplits = allSweepSplits.filter(
+          (s) => s.split === 'random' || (s.split === 'spatial' && (s.cellDeg === 10 || s.cellDeg === 20))
+        );
+        const fullProbe = computeSweepData(collapsed, allSweepSplits, metric);
+        const coreProbe = coreSplits.length >= 2 && coreSplits.length < allSweepSplits.length
+          ? computeSweepData(collapsed, coreSplits, metric)
+          : null;
+
+        const showScopeToggle =
+          coreProbe &&
+          coreProbe.matchedDatasets.size > fullProbe.matchedDatasets.size &&
+          fullProbe.matchedDatasets.size > 0;
+
+        if (showScopeToggle) {
+          el.decayScopeGroup.classList.remove('hidden');
+          el.decayScopeGroup.innerHTML = `
+            <button type="button" data-decay-scope="matched" class="${state.decay.scope === 'matched' ? 'active' : ''}">
+              Full Sweep (${allSweepSplits.length} pts &middot; n=${fullProbe.matchedDatasets.size})
+            </button>
+            <button type="button" data-decay-scope="core" class="${state.decay.scope === 'core' ? 'active' : ''}">
+              Core 0&deg;/10&deg;/20&deg; (n=${coreProbe.matchedDatasets.size})
+            </button>
+          `;
+          el.decayScopeGroup.querySelectorAll('button').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              state.decay.scope = btn.dataset.decayScope;
+              renderDecayView();
+            });
+          });
+        } else {
+          el.decayScopeGroup.classList.add('hidden');
+          state.decay.scope = 'matched';
+        }
+
+        const activeData =
+          showScopeToggle && state.decay.scope === 'core'
+            ? coreProbe
+            : fullProbe.matchedDatasets.size > 0
+              ? fullProbe
+              : coreProbe || fullProbe;
+
+        const { series, matchedDatasets, splits, randSplit, finestSpatial, coarsestSpatial } = activeData;
+
+        if (series.length === 0 || matchedDatasets.size === 0) {
+          el.decayChartWrap.innerHTML = '';
+          el.decayLegend.innerHTML = '';
+          el.decayTakeaway.innerHTML = '';
+          el.decayEmpty.classList.remove('hidden');
+          el.decayTableCard.classList.add('hidden');
+          return;
+        }
+        el.decayEmpty.classList.add('hidden');
+        el.decayTableCard.classList.remove('hidden');
+
+        // Determine highlighted models: pinned models (filtered to visible series) or top 6
+        const visibleKeys = new Set(series.map((s) => s.entry_key));
+        const activePinned = Array.from(state.pinnedEntries).filter((k) => visibleKeys.has(k));
+        el.decayResetPins.classList.toggle('hidden', state.pinnedEntries.size === 0);
+
+        const highlightKeys =
+          activePinned.length > 0
+            ? activePinned.slice(0, SERIES_PALETTE.length)
+            : series.slice(0, Math.min(6, series.length)).map((s) => s.entry_key);
+        const highlightStyleMap = new Map();
+        highlightKeys.forEach((ek, i) => {
+          highlightStyleMap.set(ek, SERIES_PALETTE[i % SERIES_PALETTE.length]);
+        });
+
+        // Update subtitle & takeaway callout
+        const metricNames = {
+          rank: 'Mean Rank (lower is better)',
+          score: 'Mean Score (R\u00B2 floored at -1.0 / Acc)',
+          reg: 'Regression R\u00B2 (floored at -1.0)',
+          cls: 'Classification Accuracy',
+        };
+        el.decaySubtitle.textContent = `${metricNames[metric]} across ${matchedDatasets.size} matched dataset${matchedDatasets.size === 1 ? '' : 's'} (${splits.map((s) => s.shortLabel).join(' \u2192 ')})`;
+
+        const best = series[0];
+        const coarsestLabel = coarsestSpatial ? coarsestSpatial.label : splits[splits.length - 1].label;
+        const avgDrop = meanArr(series.map((s) => s.absDrop).filter((v) => v !== null));
+        const bestRet = series
+          .filter((s) => s.retention !== null && s.coarsestVal !== null && s.coarsestVal > 0.2)
+          .sort((a, b) => b.retention - a.retention)[0];
+
+        if (isRank) {
+          el.decayTakeaway.innerHTML =
+            `<strong>${escapeHtml(best.display_name)} leads at ${escapeHtml(coarsestLabel)} ` +
+            `(mean rank <span class="hl-mint">#${best.coarsestVal !== null ? best.coarsestVal.toFixed(2) : '\u2014'}</span>)</strong>` +
+            ` across ${matchedDatasets.size} matched dataset${matchedDatasets.size === 1 ? '' : 's'}. ` +
+            `Top curves stay near rank #1 as spatial block distance increases; rising curves indicate spatial overfitting.`;
+        } else {
+          const retStr = best.retention !== null ? `, ${best.retention.toFixed(1)}% retention` : '';
+          const dropPart = avgDrop !== null ? `Average drop from Random to ${escapeHtml(coarsestLabel)} is <span class="hl-amber">${fmtSigned(avgDrop, 3)}</span>` : '';
+          const bestRetPart = bestRet
+            ? `; highest retention among strong encoders is <span class="hl-cyan">${escapeHtml(bestRet.display_name)}</span> (${bestRet.retention.toFixed(1)}%).`
+            : '.';
+          el.decayTakeaway.innerHTML =
+            `<strong>${escapeHtml(best.display_name)} leads at ${escapeHtml(coarsestLabel)} ` +
+            `(<span class="hl-mint">${fmtScore(best.coarsestVal)}</span>${retStr})</strong>` +
+            ` across ${matchedDatasets.size} matched dataset${matchedDatasets.size === 1 ? '' : 's'}. ` +
+            `${dropPart}${bestRetPart}`;
+        }
+
+        // --- Build SVG Line Chart ---
+        const W = 980;
+        const H = 355;
+        const pad = { top: 20, right: 175, bottom: 54, left: 62 };
+        const plotW = W - pad.left - pad.right;
+        const plotH = H - pad.top - pad.bottom;
+
+        const allVals = [];
+        for (const s of series) {
+          for (const p of s.points) {
+            if (p.val !== null) allVals.push(p.val);
+          }
+        }
+        const rawMin = Math.min(...allVals);
+        const rawMax = Math.max(...allVals);
+        const yPadSpan = Math.max(0.04, (rawMax - rawMin) * 0.08);
+        const tickInfo = isRank
+          ? niceTicks(Math.max(1, rawMin - 0.5), rawMax + 0.8, 5, true)
+          : niceTicks(rawMin - yPadSpan, Math.min(1.02, rawMax + yPadSpan), 5, false);
+
+        const yMinDom = isRank ? Math.max(1, tickInfo.min) : tickInfo.min;
+        const yMaxDom = tickInfo.max;
+
+        const xAt = (idx) =>
+          splits.length === 1 ? pad.left + plotW / 2 : pad.left + (idx / (splits.length - 1)) * plotW;
+        const yAt = (val) => {
+          const frac = (val - yMinDom) / Math.max(1e-9, yMaxDom - yMinDom);
+          // Inverted for Mean Rank (#1 at top), normal for scores (higher at top)
+          return isRank ? pad.top + frac * plotH : pad.top + (1 - frac) * plotH;
+        };
+
+        let svg = `<svg class="viz-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Spatial generalization decay curves">`;
+
+        // Horizontal gridlines & Y ticks
+        for (const t of tickInfo.ticks) {
+          if (t < yMinDom - 1e-6 || t > yMaxDom + 1e-6) continue;
+          const yy = yAt(t);
+          const isZero = !isRank && Math.abs(t) < 1e-9;
+          svg += `<line class="grid-line" x1="${pad.left}" y1="${yy.toFixed(2)}" x2="${pad.left + plotW}" y2="${yy.toFixed(2)}" ${
+            isZero ? 'stroke-dasharray="4 3" style="stroke:var(--chart-parity);"' : ''
+          }/>`;
+          svg += `<line class="tick-line" x1="${pad.left - 5}" y1="${yy.toFixed(2)}" x2="${pad.left}" y2="${yy.toFixed(2)}"/>`;
+          svg += `<text class="tick-text" x="${pad.left - 9}" y="${(yy + 3.5).toFixed(2)}" text-anchor="end">${escapeHtml(
+            fmtTick(t, isRank)
+          )}</text>`;
+        }
+
+        // X ticks & subtle degree-to-km scale
+        splits.forEach((sp, idx) => {
+          const xx = xAt(idx);
+          svg += `<line class="tick-line" x1="${xx.toFixed(2)}" y1="${pad.top + plotH}" x2="${xx.toFixed(2)}" y2="${pad.top + plotH + 5}"/>`;
+          const mainLbl = sp.split === 'random' ? 'Random (0\u00B0)' : `${sp.cellDeg}\u00B0`;
+          const subLbl = sp.split === 'random' ? 'i.i.d.' : `~${Math.round(sp.cellDeg * 111.3)} km`;
+          svg += `<text class="tick-text" x="${xx.toFixed(2)}" y="${pad.top + plotH + 19}" text-anchor="middle">${escapeHtml(mainLbl)}</text>`;
+          svg += `<text class="tick-subtext" x="${xx.toFixed(2)}" y="${pad.top + plotH + 32}" text-anchor="middle">${escapeHtml(subLbl)}</text>`;
+        });
+
+        // Bottom & left thin axes only (no box frame)
+        svg += `<line class="axis-line" x1="${pad.left}" y1="${pad.top}" x2="${pad.left}" y2="${pad.top + plotH}"/>`;
+        svg += `<line class="axis-line" x1="${pad.left}" y1="${pad.top + plotH}" x2="${pad.left + plotW}" y2="${pad.top + plotH}"/>`;
+
+        // Axis titles
+        svg += `<text class="axis-title" x="${(pad.left + plotW / 2).toFixed(2)}" y="${H - 6}" text-anchor="middle">Spatial Holdout Grid Cell Size</text>`;
+        svg += `<text class="axis-title" x="15" y="${(pad.top + plotH / 2).toFixed(2)}" text-anchor="middle" transform="rotate(-90 15 ${(pad.top + plotH / 2).toFixed(2)})">${escapeHtml(
+          isRank ? 'Mean Rank (#1 = best)' : metric === 'reg' ? 'Mean Regression R\u00B2' : metric === 'cls' ? 'Mean Classification Acc' : 'Mean Score (floored)'
+        )}</text>`;
+
+        // Crosshair line (hidden by default, moved dynamically on hover)
+        svg += `<line id="decay-crosshair" x1="0" y1="${pad.top}" x2="0" y2="${pad.top + plotH}" stroke="var(--cyan)" stroke-width="1" stroke-dasharray="3 3" opacity="0" pointer-events="none"/>`;
+
+        // Layer 1: Muted context curves
+        const contextSeries = series.filter((s) => !highlightStyleMap.has(s.entry_key));
+        const focusSeries = series.filter((s) => highlightStyleMap.has(s.entry_key));
+
+        for (const s of contextSeries) {
+          const pts = s.points.filter((p) => p.val !== null);
+          if (pts.length < 2) continue;
+          const pathD = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${xAt(p.idx).toFixed(2)},${yAt(p.val).toFixed(2)}`).join(' ');
+          svg += `<path class="context-curve" data-entry="${escapeHtml(s.entry_key)}" d="${pathD}"/>`;
+        }
+
+        // Layer 2: Highlighted focus curves + differentiated markers
+        const rawEndLabels = [];
+        for (const s of focusSeries) {
+          const st = highlightStyleMap.get(s.entry_key);
+          const pts = s.points.filter((p) => p.val !== null);
+          if (pts.length === 0) continue;
+          const isTop = s.entry_key === highlightKeys[0];
+          const pathD = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${xAt(p.idx).toFixed(2)},${yAt(p.val).toFixed(2)}`).join(' ');
+          svg += `<path class="focus-curve" data-entry="${escapeHtml(s.entry_key)}" d="${pathD}" stroke="${st.color}" stroke-width="${isTop ? 2.4 : 2.0}"/>`;
+          for (const p of pts) {
+            svg += markerSvg(
+              st.shape,
+              xAt(p.idx),
+              yAt(p.val),
+              isTop ? 4.2 : 3.7,
+              st.color,
+              st.hollow,
+              `data-entry="${escapeHtml(s.entry_key)}" data-pt-idx="${p.idx}" style="cursor:pointer;"`
+            );
+          }
+          const last = pts[pts.length - 1];
+          rawEndLabels.push({
+            entry_key: s.entry_key,
+            display_name: s.display_name,
+            color: st.color,
+            endX: xAt(last.idx),
+            targetY: yAt(last.val),
+            endVal: last.val,
+          });
+        }
+
+        // Layer 3: Collision-avoided right-end direct labels + short leader ticks
+        const placedLabels = resolveLabelY(rawEndLabels, 15, pad.top + 8, pad.top + plotH - 6);
+        const labelX = pad.left + plotW + 14;
+        for (const lbl of placedLabels) {
+          svg += `<line class="leader-line" x1="${(lbl.endX + 4).toFixed(2)}" y1="${lbl.targetY.toFixed(2)}" x2="${(labelX - 4).toFixed(2)}" y2="${lbl.y.toFixed(2)}" stroke="${lbl.color}"/>`;
+          const valSuffix = isRank ? ` #${lbl.endVal.toFixed(1)}` : ` ${lbl.endVal.toFixed(2)}`;
+          const shortName = lbl.display_name.length > 17 ? lbl.display_name.slice(0, 16) + '\u2026' : lbl.display_name;
+          svg += `<text class="direct-label" data-entry="${escapeHtml(lbl.entry_key)}" x="${labelX}" y="${(lbl.y + 3.5).toFixed(2)}" fill="${lbl.color}">${escapeHtml(shortName)}<tspan fill="var(--text-muted)" font-weight="400">${escapeHtml(valSuffix)}</tspan></text>`;
+        }
+
+        svg += '</svg>';
+        el.decayChartWrap.innerHTML = svg;
+
+        // Wire interactive hover crosshair, curve highlight, and click-to-pin on SVG
+        const svgEl = el.decayChartWrap.querySelector('svg');
+        const crosshair = svgEl.querySelector('#decay-crosshair');
+        const seriesByKey = new Map(series.map((s) => [s.entry_key, s]));
+
+        svgEl.addEventListener('mousemove', (ev) => {
+          const rect = svgEl.getBoundingClientRect();
+          const svgX = ((ev.clientX - rect.left) / rect.width) * W;
+          const svgY = ((ev.clientY - rect.top) / rect.height) * H;
+          if (svgX < pad.left - 12 || svgX > pad.left + plotW + 12 || svgY < pad.top - 10 || svgY > pad.top + plotH + 10) {
+            crosshair.setAttribute('opacity', '0');
+            if (!ev.target.closest('[data-entry]')) hideTooltip();
+            return;
+          }
+
+          // Snap to nearest x split
+          let bestIdx = 0;
+          let bestDist = Infinity;
+          for (let i = 0; i < splits.length; i++) {
+            const d = Math.abs(svgX - xAt(i));
+            if (d < bestDist) {
+              bestDist = d;
+              bestIdx = i;
+            }
+          }
+          crosshair.setAttribute('x1', xAt(bestIdx).toFixed(2));
+          crosshair.setAttribute('x2', xAt(bestIdx).toFixed(2));
+          crosshair.setAttribute('opacity', '0.75');
+
+          const targetEntry = ev.target.closest('[data-entry]')?.getAttribute('data-entry');
+          if (targetEntry && seriesByKey.has(targetEntry)) {
+            const s = seriesByKey.get(targetEntry);
+            const pt = s.points[bestIdx];
+            const valStr = pt && pt.val !== null ? (isRank ? `#${pt.val.toFixed(2)}` : fmtScore(pt.val)) : '\u2014';
+            const deltaFromRand =
+              pt && pt.val !== null && s.randVal !== null && bestIdx > 0
+                ? fmtSigned(pt.val - s.randVal, isRank ? 2 : 4)
+                : null;
+            showTooltip(
+              ev,
+              `<div class="viz-tooltip-title"><span>${escapeHtml(s.display_name)}</span><span class="method-badge ${methodBadgeClass(s.method)}">${escapeHtml(s.method)}</span></div>` +
+                `<div class="viz-tooltip-row"><span>${escapeHtml(splits[bestIdx].label)}</span><strong>${valStr}</strong></div>` +
+                (deltaFromRand !== null
+                  ? `<div class="viz-tooltip-row"><span>\u0394 vs Random</span><strong>${deltaFromRand}</strong></div>`
+                  : '') +
+                (s.retention !== null
+                  ? `<div class="viz-tooltip-row"><span>Retention</span><strong>${fmtPct(s.retention)}</strong></div>`
+                  : '') +
+                `<div class="viz-tooltip-row" style="margin-top:3px;font-size:10px;color:var(--text-faint);"><span>Click curve to ${state.pinnedEntries.has(s.entry_key) ? 'unpin' : 'pin'}</span></div>`
+            );
+          } else {
+            // Show top highlighted models at snapped x split
+            const sp = splits[bestIdx];
+            const rowsHtml = focusSeries
+              .map((s) => {
+                const st = highlightStyleMap.get(s.entry_key);
+                const pt = s.points[bestIdx];
+                const v = pt && pt.val !== null ? (isRank ? `#${pt.val.toFixed(2)}` : fmtScore(pt.val)) : '\u2014';
+                return `<div class="viz-tooltip-row"><span style="color:${st.color};">${escapeHtml(s.display_name)}</span><strong>${v}</strong></div>`;
+              })
+              .join('');
+            showTooltip(
+              ev,
+              `<div class="viz-tooltip-title"><span>${escapeHtml(sp.label)}</span><span style="color:var(--text-faint);">n=${matchedDatasets.size}</span></div>${rowsHtml}`
+            );
+          }
+        });
+
+        svgEl.addEventListener('mouseleave', () => {
+          crosshair.setAttribute('opacity', '0');
+          hideTooltip();
+        });
+
+        svgEl.addEventListener('click', (ev) => {
+          const entryKey = ev.target.closest('[data-entry]')?.getAttribute('data-entry');
+          if (entryKey) togglePinEntry(entryKey);
+        });
+
+        // --- Legend Strip ---
+        el.decayLegend.innerHTML =
+          focusSeries
+            .map((s) => {
+              const st = highlightStyleMap.get(s.entry_key);
+              const isPinned = state.pinnedEntries.has(s.entry_key);
+              return `<button type="button" class="viz-legend-item ${isPinned ? 'pinned' : ''}" data-pin-entry="${escapeHtml(s.entry_key)}" title="Click to pin/unpin">
+                ${legendGlyphSvg(st, 11)}
+                <span>${escapeHtml(s.display_name)}</span>
+              </button>`;
+            })
+            .join('') +
+          `<span class="viz-legend-hint">${
+            activePinned.length > 0
+              ? `Pinned ${activePinned.length} model(s) &middot; ${contextSeries.length} muted context`
+              : `Top ${focusSeries.length} highlighted &middot; ${contextSeries.length} muted context &middot; click any row or curve to pin`
+          }</span>`;
+
+        el.decayLegend.querySelectorAll('[data-pin-entry]').forEach((btn) => {
+          btn.addEventListener('click', () => togglePinEntry(btn.dataset.pinEntry));
+        });
+
+        // --- Companion Sortable Spatial Drop-Off & Retention Table ---
+        const { sortCol, sortDir } = state.decay;
+        const mult = sortDir === 'asc' ? 1 : -1;
+        const sortedRows = series.slice().sort((a, b) => {
+          const getV = (r) => {
+            if (sortCol === 'model_name') return r.display_name;
+            if (sortCol === 'method') return r.method;
+            if (sortCol === 'random') return r.randVal;
+            if (sortCol === 'finest') return r.finestVal;
+            if (sortCol === 'coarsest') return r.coarsestVal;
+            if (sortCol === 'absDrop') return r.absDrop;
+            if (sortCol === 'retention') return r.retention;
+            if (sortCol === 'slope') return r.slope;
+            return r.coarsestVal;
+          };
+          const va = getV(a);
+          const vb = getV(b);
+          if (typeof va === 'string' || typeof vb === 'string') {
+            return mult * String(va || '').localeCompare(String(vb || ''));
+          }
+          const na = va === null || !Number.isFinite(va);
+          const nb = vb === null || !Number.isFinite(vb);
+          if (na && nb) return a.display_name.localeCompare(b.display_name);
+          if (na) return 1;
+          if (nb) return -1;
+          return mult * (va - vb);
+        });
+
+        const showFinest = finestSpatial && coarsestSpatial && finestSpatial.key !== coarsestSpatial.key;
+        const arrowFor = (colKey) =>
+          sortCol === colKey ? (sortDir === 'asc' ? '\u25B2' : '\u25BC') : '\u21C5';
+
+        el.decayThead.innerHTML = `<tr>
+          <th class="left" style="width:40px;cursor:default;">Pin</th>
+          <th class="left ${sortCol === 'model_name' ? 'sorted' : ''}" data-decay-sort="model_name">Model <span class="sort-arrow">${arrowFor('model_name')}</span></th>
+          <th class="left ${sortCol === 'method' ? 'sorted' : ''}" data-decay-sort="method">Method <span class="sort-arrow">${arrowFor('method')}</span></th>
+          ${randSplit ? `<th class="${sortCol === 'random' ? 'sorted' : ''}" data-decay-sort="random">Random (0&deg;) <span class="sort-arrow">${arrowFor('random')}</span></th>` : ''}
+          ${showFinest ? `<th class="${sortCol === 'finest' ? 'sorted' : ''}" data-decay-sort="finest">${escapeHtml(finestSpatial.label)} <span class="sort-arrow">${arrowFor('finest')}</span></th>` : ''}
+          <th class="${sortCol === 'coarsest' ? 'sorted' : ''}" data-decay-sort="coarsest">${escapeHtml(coarsestLabel)} <span class="sort-arrow">${arrowFor('coarsest')}</span></th>
+          <th class="${sortCol === 'absDrop' ? 'sorted' : ''}" data-decay-sort="absDrop">${isRank ? 'Rank \u0394' : 'Drop (\u0394)'} <span class="sort-arrow">${arrowFor('absDrop')}</span><span class="th-sub">coarsest &minus; rand</span></th>
+          ${!isRank ? `<th class="${sortCol === 'retention' ? 'sorted' : ''}" data-decay-sort="retention">Retention % <span class="sort-arrow">${arrowFor('retention')}</span><span class="th-sub">spatial / rand</span></th>` : ''}
+          <th class="${sortCol === 'slope' ? 'sorted' : ''}" data-decay-sort="slope">Decay Slope <span class="sort-arrow">${arrowFor('slope')}</span><span class="th-sub">per log2 deg</span></th>
+        </tr>`;
+
+        el.decayThead.querySelectorAll('th[data-decay-sort]').forEach((th) => {
+          th.addEventListener('click', () => {
+            const k = th.dataset.decaySort;
+            if (state.decay.sortCol === k) {
+              state.decay.sortDir = state.decay.sortDir === 'asc' ? 'desc' : 'asc';
+            } else {
+              state.decay.sortCol = k;
+              const ascDefault =
+                k === 'model_name' || k === 'method' || (isRank && ['random', 'finest', 'coarsest', 'absDrop', 'slope'].includes(k));
+              state.decay.sortDir = ascDefault ? 'asc' : 'desc';
+            }
+            renderDecayView();
+          });
+        });
+
+        const fmtVal = (v) => (v === null || !Number.isFinite(v) ? '\u2014' : isRank ? `#${v.toFixed(2)}` : fmtScore(v));
+        el.decayTbody.innerHTML = sortedRows
+          .map((r) => {
+            const hlStyle = highlightStyleMap.get(r.entry_key);
+            const isPinned = state.pinnedEntries.has(r.entry_key);
+            const pinHtml = hlStyle
+              ? `<span class="pin-btn ${isPinned ? 'active' : ''}" title="${isPinned ? 'Pinned (click to unpin)' : 'Highlighted (click to pin)'}">${legendGlyphSvg(hlStyle, 11)}</span>`
+              : `<span class="pin-btn" title="Click to pin on chart" style="opacity:0.45;"></span>`;
+            const dropCls = isRank
+              ? deltaClass(r.absDrop, false, -1.0, -3.5)
+              : deltaClass(r.absDrop, true, -0.05, -0.15);
+            const slopeCls = isRank
+              ? deltaClass(r.slope, false, -0.5, -2.0)
+              : deltaClass(r.slope, true, -0.02, -0.06);
+            return `<tr class="row-clickable ${isPinned ? 'row-pinned' : ''}" data-row-entry="${escapeHtml(r.entry_key)}">
+              <td class="left">${pinHtml}</td>
+              <td class="left"><span class="model-name" title="${escapeHtml(r.model_name)}">${escapeHtml(r.display_name)}</span></td>
+              <td class="left"><span class="method-badge ${methodBadgeClass(r.method)}">${escapeHtml(r.method)}</span></td>
+              ${randSplit ? `<td>${fmtVal(r.randVal)}</td>` : ''}
+              ${showFinest ? `<td>${fmtVal(r.finestVal)}</td>` : ''}
+              <td style="font-weight:600;">${fmtVal(r.coarsestVal)}</td>
+              <td class="${dropCls}">${fmtSigned(r.absDrop, isRank ? 2 : 4)}</td>
+              ${!isRank ? `<td>${fmtPct(r.retention)}</td>` : ''}
+              <td class="${slopeCls}">${fmtSigned(r.slope, isRank ? 2 : 4)}</td>
+            </tr>`;
+          })
+          .join('');
+
+        el.decayTbody.querySelectorAll('tr[data-row-entry]').forEach((tr) => {
+          tr.addEventListener('click', () => togglePinEntry(tr.dataset.rowEntry));
+        });
+      }
+
+      // =========================================================================
+      // VIEW 3: Distribution Shift (Panel A: Parity Scatter, Panel B: Urban/Rural)
+      // =========================================================================
+
+      function renderShiftView() {
+        hideTooltip();
+        renderShiftSpatialPanel();
+        renderShiftUrbanRuralPanel();
+      }
+
+      function renderShiftSpatialPanel() {
+        const collapsed = state.collapsed;
+        const randSplit = state.splits.find((s) => s.split === 'random');
+        const spatialSplits = state.splits.filter((s) => s.split === 'spatial');
+
+        el.shiftMetricGroup.querySelectorAll('button').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.shiftMetric === state.shift.metric);
+        });
+
+        state.shift.targetSplitKey = populateSplitSelect(
+          el.shiftScaleSelect,
+          spatialSplits,
+          state.shift.targetSplitKey,
+          (sps) => sps.find((s) => s.cellDeg === 10) || sps[0]
+        );
+
+        if (!randSplit || !state.shift.targetSplitKey) {
+          el.shiftSpatialGrid.classList.add('hidden');
+          el.shiftParityLegend.classList.add('hidden');
+          el.shiftSpatialTakeaway.innerHTML = '';
+          el.shiftSpatialEmpty.classList.remove('hidden');
+          return;
+        }
+
+        const targetSp = spatialSplits.find((s) => s.key === state.shift.targetSplitKey);
+        const metric = state.shift.metric;
+        const filteredRows = filterRowsByMetric(collapsed, metric);
+
+        // Find shared datasets between Random and target Spatial split
+        const randDs = new Set();
+        const spDs = new Set();
+        for (const r of filteredRows) {
+          if (r.split_key === randSplit.key) randDs.add(r.dataset);
+          if (r.split_key === targetSp.key) spDs.add(r.dataset);
+        }
+        const sharedDs = new Set(Array.from(randDs).filter((d) => spDs.has(d)));
+
+        if (sharedDs.size === 0) {
+          el.shiftSpatialGrid.classList.add('hidden');
+          el.shiftParityLegend.classList.add('hidden');
+          el.shiftSpatialTakeaway.innerHTML = '';
+          el.shiftSpatialEmpty.classList.remove('hidden');
+          return;
+        }
+
+        // Aggregate matched Random vs Spatial scores per entry_key
+        const byEntry = new Map();
+        for (const r of filteredRows) {
+          if (!sharedDs.has(r.dataset)) continue;
+          if (r.split_key !== randSplit.key && r.split_key !== targetSp.key) continue;
+          let e = byEntry.get(r.entry_key);
+          if (!e) {
+            e = {
+              entry_key: r.entry_key,
+              model_name: r.model_name,
+              display_name: formatModelName(r.model_name, r.method),
+              method: r.method,
+              randMap: new Map(),
+              spMap: new Map(),
+            };
+            byEntry.set(r.entry_key, e);
+          }
+          if (r.split_key === randSplit.key) e.randMap.set(r.dataset, r.score);
+          if (r.split_key === targetSp.key) e.spMap.set(r.dataset, r.score);
+        }
+
+        const points = [];
+        for (const e of byEntry.values()) {
+          if (!matchesFilters(e)) continue;
+          const rVals = [];
+          const sVals = [];
+          for (const ds of sharedDs) {
+            if (e.randMap.has(ds) && e.spMap.has(ds)) {
+              rVals.push(e.randMap.get(ds));
+              sVals.push(e.spMap.get(ds));
+            }
+          }
+          if (rVals.length === 0) continue;
+          const randScore = meanArr(rVals);
+          const spScore = meanArr(sVals);
+          const delta = spScore - randScore;
+          const retention = randScore > 0.01 ? (spScore / randScore) * 100 : null;
+          const res = state.resolutionByModel.get(e.model_name) || null;
+          points.push({
+            entry_key: e.entry_key,
+            model_name: e.model_name,
+            display_name: e.display_name,
+            method: e.method,
+            random: randScore,
+            spatial: spScore,
+            delta,
+            retention,
+            nDatasets: rVals.length,
+            halfSillKm: res ? res.half_sill_km : null,
+          });
+        }
+
+        if (points.length === 0) {
+          el.shiftSpatialGrid.classList.add('hidden');
+          el.shiftParityLegend.classList.add('hidden');
+          el.shiftSpatialTakeaway.innerHTML = '';
+          el.shiftSpatialEmpty.classList.remove('hidden');
+          return;
+        }
+        el.shiftSpatialEmpty.classList.add('hidden');
+        el.shiftSpatialGrid.classList.remove('hidden');
+        el.shiftParityLegend.classList.remove('hidden');
+
+        const metricLbl = metric === 'reg' ? 'Regression R\u00B2' : metric === 'cls' ? 'Classification Acc' : 'All Tasks (floored)';
+        el.shiftSpatialSubtitle.textContent = `${metricLbl} \u00B7 Random vs. ${targetSp.label} across ${sharedDs.size} matched dataset${sharedDs.size === 1 ? '' : 's'}`;
+        el.shiftSpatialCount.textContent = `${points.length} configs \u00B7 n=${sharedDs.size}`;
+
+        // Takeaway
+        const bestSp = points.slice().sort((a, b) => b.spatial - a.spatial)[0];
+        const leastDrop = points
+          .filter((p) => p.spatial > 0.2)
+          .sort((a, b) => b.delta - a.delta)[0] || bestSp;
+        const meanDelta = meanArr(points.map((p) => p.delta));
+        el.shiftSpatialTakeaway.innerHTML =
+          `<strong>${escapeHtml(bestSp.display_name)} achieves highest ${escapeHtml(targetSp.label)} score ` +
+          `(<span class="hl-mint">${fmtScore(bestSp.spatial)}</span> vs. ${fmtScore(bestSp.random)} Random, \u0394 ${fmtSigned(bestSp.delta, 3)})</strong>. ` +
+          `Mean shift across ${points.length} configs is <span class="hl-amber">${fmtSigned(meanDelta, 3)}</span>; ` +
+          `smallest drop among strong models: <span class="hl-cyan">${escapeHtml(leastDrop.display_name)}</span> (${fmtSigned(leastDrop.delta, 3)}).`;
+
+        // --- Build Equal-Aspect Parity SVG Scatter ---
+        const W = 580;
+        const H = 430;
+        const pad = { top: 22, right: 24, bottom: 50, left: 58 };
+        const plotSize = Math.min(W - pad.left - pad.right, H - pad.top - pad.bottom);
+        const plotW = W - pad.left - pad.right;
+        const plotH = H - pad.top - pad.bottom;
+
+        const allCoords = points.flatMap((p) => [p.random, p.spatial]);
+        const dMinRaw = Math.min(...allCoords);
+        const dMaxRaw = Math.max(...allCoords);
+        const span = Math.max(0.1, dMaxRaw - dMinRaw);
+        const tInfo = niceTicks(dMinRaw - span * 0.08, Math.min(1.02, dMaxRaw + span * 0.08), 5, false);
+        const domMin = tInfo.min;
+        const domMax = tInfo.max;
+
+        const xAt = (v) => pad.left + ((v - domMin) / Math.max(1e-9, domMax - domMin)) * plotW;
+        const yAt = (v) => pad.top + (1 - (v - domMin) / Math.max(1e-9, domMax - domMin)) * plotH;
+
+        let svg = `<svg class="viz-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Random vs Spatial parity scatter plot">`;
+        svg += `<defs><clipPath id="parity-clip"><rect x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}"/></clipPath></defs>`;
+
+        // Gridlines & ticks
+        for (const t of tInfo.ticks) {
+          if (t < domMin - 1e-6 || t > domMax + 1e-6) continue;
+          const xx = xAt(t);
+          const yy = yAt(t);
+          svg += `<line class="grid-line" x1="${pad.left}" y1="${yy.toFixed(2)}" x2="${pad.left + plotW}" y2="${yy.toFixed(2)}"/>`;
+          svg += `<line class="grid-line" x1="${xx.toFixed(2)}" y1="${pad.top}" x2="${xx.toFixed(2)}" y2="${pad.top + plotH}"/>`;
+          svg += `<line class="tick-line" x1="${pad.left - 5}" y1="${yy.toFixed(2)}" x2="${pad.left}" y2="${yy.toFixed(2)}"/>`;
+          svg += `<line class="tick-line" x1="${xx.toFixed(2)}" y1="${pad.top + plotH}" x2="${xx.toFixed(2)}" y2="${pad.top + plotH + 5}"/>`;
+          svg += `<text class="tick-text" x="${pad.left - 9}" y="${(yy + 3.5).toFixed(2)}" text-anchor="end">${escapeHtml(fmtTick(t))}</text>`;
+          svg += `<text class="tick-text" x="${xx.toFixed(2)}" y="${pad.top + plotH + 18}" text-anchor="middle">${escapeHtml(fmtTick(t))}</text>`;
+        }
+
+        // Shaded shift contours & parity line inside clipPath
+        svg += `<g clip-path="url(#parity-clip)">`;
+        // Subtle region below y = x
+        svg += `<polygon points="${xAt(domMin).toFixed(2)},${yAt(domMin).toFixed(2)} ${xAt(domMax).toFixed(2)},${yAt(domMax).toFixed(2)} ${xAt(domMax).toFixed(2)},${yAt(domMin).toFixed(2)}" fill="var(--chart-band)"/>`;
+        // Offset shift guides (-0.10, -0.20)
+        for (const off of [-0.1, -0.2]) {
+          svg += `<line x1="${xAt(domMin).toFixed(2)}" y1="${yAt(domMin + off).toFixed(2)}" x2="${xAt(domMax).toFixed(2)}" y2="${yAt(domMax + off).toFixed(2)}" stroke="var(--chart-grid)" stroke-width="1" stroke-dasharray="2 4"/>`;
+          const gx = domMin + (domMax - domMin) * 0.78;
+          const gy = gx + off;
+          if (gy > domMin + (domMax - domMin) * 0.08) {
+            svg += `<text class="tick-subtext" x="${xAt(gx).toFixed(2)}" y="${(yAt(gy) + 11).toFixed(2)}" text-anchor="middle">\u0394=${off.toFixed(1)}</text>`;
+          }
+        }
+        // Main parity diagonal y = x
+        svg += `<line x1="${xAt(domMin).toFixed(2)}" y1="${yAt(domMin).toFixed(2)}" x2="${xAt(domMax).toFixed(2)}" y2="${yAt(domMax).toFixed(2)}" stroke="var(--chart-parity)" stroke-width="1.4" stroke-dasharray="5 4"/>`;
+        const pLblV = domMin + (domMax - domMin) * 0.84;
+        svg += `<text class="tick-subtext" x="${(xAt(pLblV) - 6).toFixed(2)}" y="${(yAt(pLblV) - 8).toFixed(2)}" text-anchor="end">y = x (zero shift)</text>`;
+
+        // Dynamic hover drop tick (from (x, x) down to (x, y))
+        svg += `<line id="parity-drop-line" x1="0" y1="0" x2="0" y2="0" stroke="var(--amber)" stroke-width="1.4" stroke-dasharray="3 2" opacity="0" pointer-events="none"/>`;
+
+        // Pinned drop ticks
+        for (const p of points) {
+          if (state.pinnedEntries.has(p.entry_key)) {
+            svg += `<line x1="${xAt(p.random).toFixed(2)}" y1="${yAt(p.random).toFixed(2)}" x2="${xAt(p.random).toFixed(2)}" y2="${yAt(p.spatial).toFixed(2)}" stroke="var(--mint)" stroke-width="1.1" stroke-dasharray="2 2" opacity="0.65"/>`;
+          }
+        }
+        svg += `</g>`;
+
+        // Thin bottom & left axes
+        svg += `<line class="axis-line" x1="${pad.left}" y1="${pad.top}" x2="${pad.left}" y2="${pad.top + plotH}"/>`;
+        svg += `<line class="axis-line" x1="${pad.left}" y1="${pad.top + plotH}" x2="${pad.left + plotW}" y2="${pad.top + plotH}"/>`;
+        svg += `<text class="axis-title" x="${(pad.left + plotW / 2).toFixed(2)}" y="${H - 10}" text-anchor="middle">Random Split Score (${escapeHtml(metricLbl)})</text>`;
+        svg += `<text class="axis-title" x="15" y="${(pad.top + plotH / 2).toFixed(2)}" text-anchor="middle" transform="rotate(-90 15 ${(pad.top + plotH / 2).toFixed(2)})">${escapeHtml(targetSp.label)} Score</text>`;
+
+        // Select notable/top/outlier points for direct labels
+        const bySp = points.slice().sort((a, b) => b.spatial - a.spatial);
+        const byDrop = points.slice().sort((a, b) => a.delta - b.delta); // steepest drop
+        const labelSet = new Set();
+        bySp.slice(0, 5).forEach((p) => labelSet.add(p.entry_key));
+        bySp.slice(-2).forEach((p) => labelSet.add(p.entry_key));
+        byDrop.slice(0, 2).forEach((p) => labelSet.add(p.entry_key));
+        const notableIds = new Set(['mind-3072', 'geoclip', 'gtloc', 'rff3072', 'climplicit', 'tte', 'sled', 'satclip']);
+        for (const p of bySp) {
+          if (labelSet.size >= 11) break;
+          if (notableIds.has(p.model_name)) labelSet.add(p.entry_key);
+        }
+        for (const ek of state.pinnedEntries) {
+          if (points.some((p) => p.entry_key === ek)) labelSet.add(ek);
+        }
+
+        // Render scatter points
+        const labelCandidates = [];
+        for (const p of points) {
+          const mv = methodVisual(p.method);
+          const isTop = p.entry_key === bestSp.entry_key;
+          const isPinned = state.pinnedEntries.has(p.entry_key);
+          const color = isTop || isPinned ? 'var(--mint)' : mv.color;
+          const px = xAt(p.random);
+          const py = yAt(p.spatial);
+          if (isPinned || isTop) {
+            svg += `<circle cx="${px.toFixed(2)}" cy="${py.toFixed(2)}" r="7.5" fill="none" stroke="var(--mint)" stroke-width="1.2" opacity="0.7" pointer-events="none"/>`;
+          }
+          svg += markerSvg(
+            mv.shape,
+            px,
+            py,
+            isTop || isPinned ? 4.8 : 4.0,
+            color,
+            mv.hollow,
+            `class="scatter-pt" data-parity-entry="${escapeHtml(p.entry_key)}"`
+          );
+          if (labelSet.has(p.entry_key)) {
+            labelCandidates.push({
+              id: p.entry_key,
+              px,
+              py,
+              text: p.display_name,
+              color: isTop || isPinned ? 'var(--mint)' : 'var(--text)',
+            });
+          }
+        }
+
+        // Direct collision-avoided labels
+        const allParityPts = points.map((p) => ({ px: xAt(p.random), py: yAt(p.spatial) }));
+        const placed = resolveLabel2D(
+          labelCandidates,
+          {
+            left: pad.left + 4,
+            right: pad.left + plotW - 4,
+            top: pad.top + 4,
+            bottom: pad.top + plotH - 4,
+          },
+          allParityPts
+        );
+        for (const l of placed) {
+          const cx = l.x + l.w / 2;
+          const cy = l.y + l.h / 2;
+          const dist = Math.hypot(cx - l.px, cy - l.py);
+          if (dist > 18) {
+            svg += `<line class="leader-line" x1="${l.px.toFixed(2)}" y1="${l.py.toFixed(2)}" x2="${cx.toFixed(2)}" y2="${cy.toFixed(2)}" stroke="${l.color}"/>`;
+          }
+          svg += `<text class="direct-label" data-parity-entry="${escapeHtml(l.id)}" x="${l.x.toFixed(2)}" y="${(l.y + 10.5).toFixed(2)}" fill="${l.color}">${escapeHtml(l.text)}</text>`;
+        }
+
+        svg += '</svg>';
+        el.shiftParityWrap.innerHTML = svg;
+
+        // Legend for methods
+        const uniqueMethods = Array.from(new Set(points.map((p) => p.method)));
+        el.shiftParityLegend.innerHTML =
+          uniqueMethods
+            .map((m) => {
+              const mv = methodVisual(m);
+              return `<span class="viz-legend-static">${legendGlyphSvg(mv, 11)}<span>${escapeHtml(m)}</span></span>`;
+            })
+            .join('') +
+          `<span class="viz-legend-static">${legendGlyphSvg({ color: 'var(--mint)', shape: 'circle', hollow: false }, 11)}<span>Best / Pinned</span></span>` +
+          `<span class="viz-legend-hint">Hover point or row to inspect \u0394 shift drop &middot; click to pin</span>`;
+
+        // Interactive hover on scatter points
+        const svgEl = el.shiftParityWrap.querySelector('svg');
+        const dropLine = svgEl.querySelector('#parity-drop-line');
+        const ptMap = new Map(points.map((p) => [p.entry_key, p]));
+
+        function highlightParityPoint(ek, ev) {
+          const p = ptMap.get(ek);
+          if (!p) return;
+          const xx = xAt(p.random);
+          dropLine.setAttribute('x1', xx.toFixed(2));
+          dropLine.setAttribute('y1', yAt(p.random).toFixed(2));
+          dropLine.setAttribute('x2', xx.toFixed(2));
+          dropLine.setAttribute('y2', yAt(p.spatial).toFixed(2));
+          dropLine.setAttribute('opacity', '0.9');
+          if (ev) {
+            showTooltip(
+              ev,
+              `<div class="viz-tooltip-title"><span>${escapeHtml(p.display_name)}</span><span class="method-badge ${methodBadgeClass(p.method)}">${escapeHtml(p.method)}</span></div>` +
+                `<div class="viz-tooltip-row"><span>Random</span><strong>${fmtScore(p.random)}</strong></div>` +
+                `<div class="viz-tooltip-row"><span>${escapeHtml(targetSp.label)}</span><strong>${fmtScore(p.spatial)}</strong></div>` +
+                `<div class="viz-tooltip-row"><span>\u0394 Shift</span><strong class="${deltaClass(p.delta, true, -0.05, -0.15)}">${fmtSigned(p.delta, 4)}</strong></div>` +
+                `<div class="viz-tooltip-row"><span>Retention</span><strong>${fmtPct(p.retention)}</strong></div>` +
+                (p.halfSillKm !== null
+                  ? `<div class="viz-tooltip-row"><span>Half-Sill</span><strong>${fmtHalfSill(p.halfSillKm)}</strong></div>`
+                  : '')
+            );
+          }
+        }
+        function clearParityHighlight() {
+          dropLine.setAttribute('opacity', '0');
+          hideTooltip();
+        }
+
+        svgEl.querySelectorAll('[data-parity-entry]').forEach((node) => {
+          const ek = node.getAttribute('data-parity-entry');
+          node.addEventListener('mouseenter', (ev) => highlightParityPoint(ek, ev));
+          node.addEventListener('mousemove', positionTooltip);
+          node.addEventListener('mouseleave', clearParityHighlight);
+          node.addEventListener('click', () => togglePinEntry(ek));
+        });
+
+        // --- Companion Sortable Least Spatial Shift Table ---
+        const { col, dir } = state.shift.spatialSort;
+        const mult = dir === 'asc' ? 1 : -1;
+        const sorted = points.slice().sort((a, b) => {
+          const va = col === 'model_name' ? a.display_name : a[col];
+          const vb = col === 'model_name' ? b.display_name : b[col];
+          if (typeof va === 'string' || typeof vb === 'string') return mult * String(va || '').localeCompare(String(vb || ''));
+          const na = va === null || !Number.isFinite(va);
+          const nb = vb === null || !Number.isFinite(vb);
+          if (na && nb) return b.spatial - a.spatial;
+          if (na) return 1;
+          if (nb) return -1;
+          return mult * (va - vb);
+        });
+
+        const arrSp = (k) => (col === k ? (dir === 'asc' ? '\u25B2' : '\u25BC') : '\u21C5');
+        el.shiftSpatialThead.innerHTML = `<tr>
+          <th class="left" style="width:42px;cursor:default;">#</th>
+          <th class="left ${col === 'model_name' ? 'sorted' : ''}" data-sp-sort="model_name">Model <span class="sort-arrow">${arrSp('model_name')}</span></th>
+          <th class="${col === 'random' ? 'sorted' : ''}" data-sp-sort="random">Random <span class="sort-arrow">${arrSp('random')}</span></th>
+          <th class="${col === 'spatial' ? 'sorted' : ''}" data-sp-sort="spatial">${escapeHtml(targetSp.shortLabel)} <span class="sort-arrow">${arrSp('spatial')}</span></th>
+          <th class="${col === 'delta' ? 'sorted' : ''}" data-sp-sort="delta">\u0394 Shift <span class="sort-arrow">${arrSp('delta')}</span></th>
+          <th class="${col === 'retention' ? 'sorted' : ''}" data-sp-sort="retention">Ret % <span class="sort-arrow">${arrSp('retention')}</span></th>
+        </tr>`;
+
+        el.shiftSpatialThead.querySelectorAll('th[data-sp-sort]').forEach((th) => {
+          th.addEventListener('click', () => {
+            const k = th.dataset.spSort;
+            if (state.shift.spatialSort.col === k) {
+              state.shift.spatialSort.dir = state.shift.spatialSort.dir === 'asc' ? 'desc' : 'asc';
+            } else {
+              state.shift.spatialSort.col = k;
+              state.shift.spatialSort.dir = k === 'model_name' ? 'asc' : 'desc';
+            }
+            renderShiftSpatialPanel();
+          });
+        });
+
+        el.shiftSpatialTbody.innerHTML = sorted
+          .map((p, idx) => {
+            const isPinned = state.pinnedEntries.has(p.entry_key);
+            return `<tr class="row-clickable ${isPinned ? 'row-pinned' : ''}" data-sp-row="${escapeHtml(p.entry_key)}">
+              <td class="left rank-cell ${idx < 3 ? `rank-${idx + 1}` : ''}">#${idx + 1}</td>
+              <td class="left"><span class="model-name" title="${escapeHtml(p.model_name)}">${escapeHtml(p.display_name)}</span></td>
+              <td>${fmtScore(p.random)}</td>
+              <td style="font-weight:600;">${fmtScore(p.spatial)}</td>
+              <td class="${deltaClass(p.delta, true, -0.05, -0.15)}">${fmtSigned(p.delta, 3)}</td>
+              <td>${fmtPct(p.retention)}</td>
+            </tr>`;
+          })
+          .join('');
+
+        el.shiftSpatialTbody.querySelectorAll('tr[data-sp-row]').forEach((tr) => {
+          const ek = tr.dataset.spRow;
+          tr.addEventListener('mouseenter', () => highlightParityPoint(ek, null));
+          tr.addEventListener('mouseleave', clearParityHighlight);
+          tr.addEventListener('click', () => togglePinEntry(ek));
+        });
+      }
+
+      function renderShiftUrbanRuralPanel() {
+        const collapsed = state.collapsed;
+        const aggMode = state.shift.urAgg;
+        const limit = state.shift.urLimit;
+
+        el.shiftUrAggGroup.querySelectorAll('button').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.urAgg === aggMode);
+        });
+        el.shiftUrLimitGroup.querySelectorAll('button').forEach((btn) => {
+          btn.classList.toggle('active', Number(btn.dataset.urLimit) === limit);
+        });
+
+        const urRows = collapsed.filter((r) => URBAN_RURAL_SET.has(r.split));
+        if (urRows.length === 0) {
+          el.shiftUrContent.classList.add('hidden');
+          el.shiftUrControls.classList.add('hidden');
+          el.shiftUrTakeaway.innerHTML = '';
+          el.shiftUrEmpty.classList.remove('hidden');
+          return;
+        }
+        el.shiftUrContent.classList.remove('hidden');
+        el.shiftUrControls.classList.remove('hidden');
+        el.shiftUrEmpty.classList.add('hidden');
+
+        const urDatasets = new Set(urRows.map((r) => r.dataset));
+        const byEntry = new Map();
+        for (const r of urRows) {
+          let e = byEntry.get(r.entry_key);
+          if (!e) {
+            e = {
+              entry_key: r.entry_key,
+              model_name: r.model_name,
+              display_name: formatModelName(r.model_name, r.method),
+              method: r.method,
+              buckets: {
+                rural_stratified: [],
+                urban_stratified: [],
+                train_rural_test_urban: [],
+                train_urban_test_rural: [],
+              },
+            };
+            byEntry.set(r.entry_key, e);
+          }
+          if (e.buckets[r.split]) e.buckets[r.split].push(r.score);
+        }
+
+        const aggFn = aggMode === 'median' ? medianArr : meanArr;
+        const items = [];
+        for (const e of byEntry.values()) {
+          if (!matchesFilters(e)) continue;
+          const ruralStrat = aggFn(e.buckets.rural_stratified);
+          const urbanStrat = aggFn(e.buckets.urban_stratified);
+          const r2u = aggFn(e.buckets.train_rural_test_urban);
+          const u2r = aggFn(e.buckets.train_urban_test_rural);
+          const inDomain = meanArr([ruralStrat, urbanStrat].filter((v) => v !== null));
+          const crossAvg = meanArr([r2u, u2r].filter((v) => v !== null));
+          const gap = inDomain !== null && crossAvg !== null ? crossAvg - inDomain : null;
+          items.push({
+            entry_key: e.entry_key,
+            model_name: e.model_name,
+            display_name: e.display_name,
+            method: e.method,
+            ruralStrat,
+            urbanStrat,
+            r2u,
+            u2r,
+            inDomain,
+            crossAvg,
+            gap,
+          });
+        }
+
+        if (items.length === 0) {
+          el.shiftUrChartWrap.innerHTML = '';
+          el.shiftUrTbody.innerHTML = '';
+          el.shiftUrTakeaway.innerHTML = 'No models match the active search or method filters.';
+          return;
+        }
+
+        // Default chart ordering: cross-domain holdout average descending
+        const chartOrder = items.slice().sort((a, b) => (b.crossAvg ?? -99) - (a.crossAvg ?? -99));
+        const shown = limit > 0 ? chartOrder.slice(0, limit) : chartOrder;
+
+        const aggText = aggMode === 'median' ? 'Median score' : 'Mean score (R\u00B2 floored at -1.0)';
+        el.shiftUrSubtitle.textContent = `${aggText} across ${urDatasets.size} urban/rural benchmark datasets`;
+        el.shiftUrCount.textContent = `${items.length} configs \u00B7 n=${urDatasets.size}`;
+
+        const topUr = chartOrder[0];
+        const avgGap = meanArr(items.map((x) => x.gap).filter((v) => v !== null));
+        el.shiftUrTakeaway.innerHTML =
+          `<strong>${escapeHtml(topUr.display_name)} leads cross-domain urban\u2194rural transfer ` +
+          `(<span class="hl-mint">${fmtScore(topUr.crossAvg)}</span> cross-domain ${aggMode}, ` +
+          `gap <span class="hl-cyan">${fmtSigned(topUr.gap, 3)}</span> vs. in-domain)</strong>. ` +
+          `Across all ${items.length} configs, cross-domain transfer averages <span class="hl-amber">${fmtSigned(avgGap, 3)}</span> below stratified in-domain splits` +
+          `${aggMode === 'median' ? ' (Median reduces sensitivity to extreme Urban\u2192Rural R\u00B2 outliers).' : '.'}`;
+
+        // Ruled legend for the 4 urban/rural markers
+        const UR_STYLES = {
+          ruralStrat: { color: 'var(--cyan)', shape: 'diamond', hollow: true, label: 'Rural Stratified (in-domain)' },
+          urbanStrat: { color: 'var(--mint)', shape: 'circle', hollow: true, label: 'Urban Stratified (in-domain)' },
+          r2u: { color: 'var(--amber)', shape: 'square', hollow: false, label: 'Rural \u2192 Urban (cross)' },
+          u2r: { color: 'var(--danger)', shape: 'circle', hollow: false, label: 'Urban \u2192 Rural (cross)' },
+        };
+        el.shiftUrLegend.innerHTML =
+          Object.values(UR_STYLES)
+            .map((st) => `<span class="viz-legend-static">${legendGlyphSvg(st, 11)}<span>${escapeHtml(st.label)}</span></span>`)
+            .join('') +
+          `<span class="viz-legend-hint">Sorted by Cross-Domain Avg &middot; hover row for exact gap</span>`;
+
+        // --- Horizontal Dumbbell SVG ---
+        const W = 980;
+        const rowH = 26;
+        const pad = { top: 18, right: 86, bottom: 44, left: 175 };
+        const plotW = W - pad.left - pad.right;
+        const plotH = Math.max(120, shown.length * rowH);
+        const H = pad.top + plotH + pad.bottom;
+
+        const allVals = shown.flatMap((d) => [d.ruralStrat, d.urbanStrat, d.r2u, d.u2r]).filter((v) => v !== null);
+        const rawMin = Math.min(...allVals);
+        const rawMax = Math.max(...allVals);
+        const span = Math.max(0.1, rawMax - rawMin);
+        const tInfo = niceTicks(rawMin - span * 0.06, Math.min(1.02, rawMax + span * 0.06), 6, false);
+        const xAt = (v) => pad.left + ((v - tInfo.min) / Math.max(1e-9, tInfo.max - tInfo.min)) * plotW;
+
+        let svg = `<svg class="viz-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Urban versus Rural generalization dumbbell plot">`;
+
+        // Vertical gridlines & X ticks
+        for (const t of tInfo.ticks) {
+          if (t < tInfo.min - 1e-6 || t > tInfo.max + 1e-6) continue;
+          const xx = xAt(t);
+          const isZero = Math.abs(t) < 1e-9;
+          svg += `<line class="grid-line" x1="${xx.toFixed(2)}" y1="${pad.top}" x2="${xx.toFixed(2)}" y2="${pad.top + plotH}" ${
+            isZero ? 'stroke-dasharray="4 3" style="stroke:var(--chart-parity);"' : ''
+          }/>`;
+          svg += `<line class="tick-line" x1="${xx.toFixed(2)}" y1="${pad.top + plotH}" x2="${xx.toFixed(2)}" y2="${pad.top + plotH + 5}"/>`;
+          svg += `<text class="tick-text" x="${xx.toFixed(2)}" y="${pad.top + plotH + 18}" text-anchor="middle">${escapeHtml(fmtTick(t))}</text>`;
+        }
+
+        // Dumbbell rows
+        shown.forEach((d, idx) => {
+          const cy = pad.top + idx * rowH + rowH / 2;
+          const isTop = idx === 0;
+          if (isTop) {
+            svg += `<rect x="4" y="${(cy - rowH / 2).toFixed(2)}" width="${W - 8}" height="${rowH}" fill="var(--chart-highlight-row)"/>`;
+          }
+          svg += `<line x1="${pad.left}" y1="${cy.toFixed(2)}" x2="${pad.left + plotW}" y2="${cy.toFixed(2)}" stroke="var(--chart-grid)" stroke-width="0.8"/>`;
+
+          // Connecting span from min to max score of this row
+          const rowVals = [d.ruralStrat, d.urbanStrat, d.r2u, d.u2r].filter((v) => v !== null);
+          if (rowVals.length >= 2) {
+            const x1 = xAt(Math.min(...rowVals));
+            const x2 = xAt(Math.max(...rowVals));
+            svg += `<line x1="${x1.toFixed(2)}" y1="${cy.toFixed(2)}" x2="${x2.toFixed(2)}" y2="${cy.toFixed(2)}" stroke="var(--chart-connector)" stroke-width="2.2"/>`;
+          }
+
+          // Model label on left
+          const shortName = d.display_name.length > 22 ? d.display_name.slice(0, 21) + '\u2026' : d.display_name;
+          svg += `<text class="tick-text" x="${pad.left - 10}" y="${(cy + 3.5).toFixed(2)}" text-anchor="end" style="${
+            isTop ? 'fill:var(--mint);font-weight:600;' : 'fill:var(--text);'
+          }">${escapeHtml(shortName)}</text>`;
+
+          // Right-hand gap annotation
+          const gapTxt = d.gap !== null ? fmtSigned(d.gap, 2) : '\u2014';
+          svg += `<text class="tick-subtext" x="${pad.left + plotW + 10}" y="${(cy + 3.5).toFixed(2)}" text-anchor="start" style="${
+            d.gap !== null && d.gap > -0.08 ? 'fill:var(--mint);' : d.gap !== null && d.gap < -0.2 ? 'fill:var(--danger);' : ''
+          }">\u0394 ${gapTxt}</text>`;
+
+          // 4 Markers
+          const pts = [
+            ['ruralStrat', d.ruralStrat],
+            ['urbanStrat', d.urbanStrat],
+            ['r2u', d.r2u],
+            ['u2r', d.u2r],
+          ];
+          for (const [k, val] of pts) {
+            if (val === null) continue;
+            const st = UR_STYLES[k];
+            svg += markerSvg(st.shape, xAt(val), cy, 4.3, st.color, st.hollow);
+          }
+
+          // Invisible hover hitband across full row
+          svg += `<rect x="4" y="${(cy - rowH / 2).toFixed(2)}" width="${W - 8}" height="${rowH}" fill="transparent" style="cursor:pointer;" data-ur-entry="${escapeHtml(d.entry_key)}"/>`;
+        });
+
+        // Bottom & left axis lines
+        svg += `<line class="axis-line" x1="${pad.left}" y1="${pad.top}" x2="${pad.left}" y2="${pad.top + plotH}"/>`;
+        svg += `<line class="axis-line" x1="${pad.left}" y1="${pad.top + plotH}" x2="${pad.left + plotW}" y2="${pad.top + plotH}"/>`;
+        svg += `<text class="axis-title" x="${(pad.left + plotW / 2).toFixed(2)}" y="${H - 8}" text-anchor="middle">${escapeHtml(aggText)} across ${urDatasets.size} Datasets</text>`;
+        svg += `<text class="tick-subtext" x="${pad.left + plotW + 10}" y="${pad.top - 4}" text-anchor="start">Cross\u2212In</text>`;
+        svg += '</svg>';
+
+        el.shiftUrChartWrap.innerHTML = svg;
+
+        // Hover tooltip on dumbbell rows
+        const itemMap = new Map(items.map((d) => [d.entry_key, d]));
+        el.shiftUrChartWrap.querySelectorAll('[data-ur-entry]').forEach((rect) => {
+          const ek = rect.getAttribute('data-ur-entry');
+          const d = itemMap.get(ek);
+          if (!d) return;
+          rect.addEventListener('mouseenter', (ev) => {
+            showTooltip(
+              ev,
+              `<div class="viz-tooltip-title"><span>${escapeHtml(d.display_name)}</span><span class="method-badge ${methodBadgeClass(d.method)}">${escapeHtml(d.method)}</span></div>` +
+                `<div class="viz-tooltip-row"><span style="color:var(--cyan);">Rural Stratified</span><strong>${fmtScore(d.ruralStrat)}</strong></div>` +
+                `<div class="viz-tooltip-row"><span style="color:var(--mint);">Urban Stratified</span><strong>${fmtScore(d.urbanStrat)}</strong></div>` +
+                `<div class="viz-tooltip-row"><span style="color:var(--amber);">Rural \u2192 Urban</span><strong>${fmtScore(d.r2u)}</strong></div>` +
+                `<div class="viz-tooltip-row"><span style="color:var(--danger);">Urban \u2192 Rural</span><strong>${fmtScore(d.u2r)}</strong></div>` +
+                `<div class="viz-tooltip-row" style="margin-top:3px;border-top:1px solid var(--border);padding-top:3px;"><span>Cross-Domain Avg</span><strong>${fmtScore(d.crossAvg)}</strong></div>` +
+                `<div class="viz-tooltip-row"><span>Shift Gap (Cross\u2212In)</span><strong class="${deltaClass(d.gap, true, -0.08, -0.2)}">${fmtSigned(d.gap, 4)}</strong></div>`
+            );
+          });
+          rect.addEventListener('mousemove', positionTooltip);
+          rect.addEventListener('mouseleave', hideTooltip);
+        });
+
+        // --- Urban/Rural Sortable Table ---
+        const { col, dir } = state.shift.urSort;
+        const mult = dir === 'asc' ? 1 : -1;
+        const sortedUr = items.slice().sort((a, b) => {
+          const va = col === 'model_name' ? a.display_name : a[col];
+          const vb = col === 'model_name' ? b.display_name : b[col];
+          if (typeof va === 'string' || typeof vb === 'string') return mult * String(va || '').localeCompare(String(vb || ''));
+          const na = va === null || !Number.isFinite(va);
+          const nb = vb === null || !Number.isFinite(vb);
+          if (na && nb) return (b.crossAvg ?? -99) - (a.crossAvg ?? -99);
+          if (na) return 1;
+          if (nb) return -1;
+          return mult * (va - vb);
+        });
+
+        const arrU = (k) => (col === k ? (dir === 'asc' ? '\u25B2' : '\u25BC') : '\u21C5');
+        el.shiftUrThead.innerHTML = `<tr>
+          <th class="left" style="width:46px;cursor:default;">#</th>
+          <th class="left ${col === 'model_name' ? 'sorted' : ''}" data-ur-sort="model_name">Model <span class="sort-arrow">${arrU('model_name')}</span></th>
+          <th class="left ${col === 'method' ? 'sorted' : ''}" data-ur-sort="method">Method <span class="sort-arrow">${arrU('method')}</span></th>
+          <th class="${col === 'ruralStrat' ? 'sorted' : ''}" data-ur-sort="ruralStrat">Rural Strat <span class="sort-arrow">${arrU('ruralStrat')}</span></th>
+          <th class="${col === 'urbanStrat' ? 'sorted' : ''}" data-ur-sort="urbanStrat">Urban Strat <span class="sort-arrow">${arrU('urbanStrat')}</span></th>
+          <th class="${col === 'r2u' ? 'sorted' : ''}" data-ur-sort="r2u">Rural\u2192Urban <span class="sort-arrow">${arrU('r2u')}</span></th>
+          <th class="${col === 'u2r' ? 'sorted' : ''}" data-ur-sort="u2r">Urban\u2192Rural <span class="sort-arrow">${arrU('u2r')}</span></th>
+          <th class="${col === 'crossAvg' ? 'sorted' : ''}" data-ur-sort="crossAvg">Cross-Dom Avg <span class="sort-arrow">${arrU('crossAvg')}</span></th>
+          <th class="${col === 'gap' ? 'sorted' : ''}" data-ur-sort="gap">Shift Gap <span class="sort-arrow">${arrU('gap')}</span></th>
+        </tr>`;
+
+        el.shiftUrThead.querySelectorAll('th[data-ur-sort]').forEach((th) => {
+          th.addEventListener('click', () => {
+            const k = th.dataset.urSort;
+            if (state.shift.urSort.col === k) {
+              state.shift.urSort.dir = state.shift.urSort.dir === 'asc' ? 'desc' : 'asc';
+            } else {
+              state.shift.urSort.col = k;
+              state.shift.urSort.dir = k === 'model_name' || k === 'method' ? 'asc' : 'desc';
+            }
+            renderShiftUrbanRuralPanel();
+          });
+        });
+
+        const topCross = topTwoValues(sortedUr, (r) => r.crossAvg);
+        const topR2u = topTwoValues(sortedUr, (r) => r.r2u);
+        const topU2r = topTwoValues(sortedUr, (r) => r.u2r);
+        el.shiftUrTbody.innerHTML = sortedUr
+          .map((d, idx) => `<tr>
+            <td class="left rank-cell ${idx < 3 ? `rank-${idx + 1}` : ''}">#${idx + 1}</td>
+            <td class="left"><span class="model-name" title="${escapeHtml(d.model_name)}">${escapeHtml(d.display_name)}</span></td>
+            <td class="left"><span class="method-badge ${methodBadgeClass(d.method)}">${escapeHtml(d.method)}</span></td>
+            <td>${fmtScore(d.ruralStrat)}</td>
+            <td>${fmtScore(d.urbanStrat)}</td>
+            <td class="${scoreHighlightClass(d.r2u, topR2u)}">${fmtScore(d.r2u)}</td>
+            <td class="${scoreHighlightClass(d.u2r, topU2r)}">${fmtScore(d.u2r)}</td>
+            <td class="${scoreHighlightClass(d.crossAvg, topCross)}">${fmtScore(d.crossAvg)}</td>
+            <td class="${deltaClass(d.gap, true, -0.08, -0.2)}">${fmtSigned(d.gap, 4)}</td>
+          </tr>`)
+          .join('');
+      }
+
+      // =========================================================================
+      // VIEW 4: Domain & Scale (Panel A: Domain Matrix, Panel B: Resolution Scatter)
+      // =========================================================================
+
+      function renderDomainView() {
+        hideTooltip();
+        renderDomainHeatmapPanel();
+        renderResolutionScatterPanel();
+      }
+
+      function renderDomainHeatmapPanel() {
+        const collapsed = state.collapsed;
+        const normMode = state.domain.norm;
+        const limit = state.domain.limit;
+
+        el.domainNormGroup.querySelectorAll('button').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.domainNorm === normMode);
+        });
+        el.domainLimitGroup.querySelectorAll('button').forEach((btn) => {
+          btn.classList.toggle('active', Number(btn.dataset.domainLimit) === limit);
+        });
+
+        state.domain.splitKey = populateSplitSelect(
+          el.domainSplitSelect,
+          state.splits,
+          state.domain.splitKey || state.selectedSplitKey,
+          (sps) => sps.find((s) => s.split === 'spatial' && s.cellDeg === 10) || sps.find((s) => s.split === 'random') || sps[0]
+        );
+        if (!state.domain.splitKey) {
+          el.domainHeatWrap.innerHTML = '';
+          el.domainHeatEmpty.classList.remove('hidden');
+          return;
+        }
+
+        const sp = state.splits.find((s) => s.key === state.domain.splitKey);
+        const { rows: allRows, counts } = computeMacroLeaderboard(collapsed, state.domain.splitKey);
+        const filtered = allRows.filter(matchesFilters);
+
+        const cols = [
+          { key: 'envScore', label: 'Env (R\u00B2)', n: counts.env },
+          { key: 'landScore', label: 'Land (Acc)', n: counts.land },
+          { key: 'socioScore', label: 'Socio (R\u00B2)', n: counts.socio },
+          { key: 'overallReg', label: 'All Reg R\u00B2', n: counts.reg },
+          { key: 'overallCls', label: 'All Cls Acc', n: counts.cls },
+        ].filter((c) => c.n > 0);
+
+        if (filtered.length === 0 || cols.length === 0) {
+          el.domainHeatWrap.innerHTML = '';
+          el.domainHeatTakeaway.innerHTML = '';
+          el.domainHeatEmpty.classList.remove('hidden');
+          state.domain.lastMatrixExport = null;
+          return;
+        }
+        el.domainHeatEmpty.classList.add('hidden');
+
+        const shown = limit > 0 ? filtered.slice(0, limit) : filtered;
+        state.domain.lastMatrixExport = { cols, rows: shown, splitLabel: sp ? sp.label : '' };
+
+        el.domainHeatSubtitle.textContent = `${sp ? sp.label : ''} split \u00B7 Showing ${shown.length} of ${filtered.length} configs ordered by Mean Rank`;
+
+        // Takeaway callout: identify best model in each core domain
+        const domWinners = ['envScore', 'landScore', 'socioScore']
+          .map((k) => {
+            const col = cols.find((c) => c.key === k);
+            if (!col) return null;
+            const best = filtered.filter((r) => r[k] !== null).sort((a, b) => b[k] - a[k])[0];
+            return best ? { col: col.label.split(' ')[0], name: best.display_name, val: best[k] } : null;
+          })
+          .filter(Boolean);
+        el.domainHeatTakeaway.innerHTML =
+          `<strong>Domain leaders on ${escapeHtml(sp ? sp.label : 'selected split')}:</strong> ` +
+          domWinners
+            .map((w) => `${escapeHtml(w.col)}: <span class="hl-mint">${escapeHtml(w.name)}</span> (${fmtScore(w.val)})`)
+            .join(' &middot; ') +
+          `. ${normMode === 'column' ? 'Cell shading is column-normalized (min\u2192max per domain) so relative specialization stands out.' : 'Cell shading uses a fixed [0, 1] scale.'}`;
+
+        // Compute per-column min/max & ranks
+        const colStats = {};
+        for (const c of cols) {
+          const vals = shown.map((r) => r[c.key]).filter((v) => v !== null && Number.isFinite(v));
+          const maxV = vals.length ? Math.max(...vals) : 1;
+          const minV = vals.length ? Math.min(...vals) : 0;
+          const rankMap = assignAverageRanks(
+            filtered.filter((r) => r[c.key] !== null),
+            (r) => r[c.key]
+          );
+          colStats[c.key] = { min: minV, max: maxV, rankMap };
+        }
+
+        const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+        const W = 980;
+        const leftMargin = 205;
+        const rightMargin = 92;
+        const topMargin = 48;
+        const bottomMargin = 38;
+        const rowH = 28;
+        const gridW = W - leftMargin - rightMargin;
+        const colW = gridW / cols.length;
+        const gridH = shown.length * rowH;
+        const H = topMargin + gridH + bottomMargin;
+
+        let svg = `<svg class="viz-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Domain performance heatmap">`;
+
+        // Column headers
+        cols.forEach((c, cIdx) => {
+          const cx = leftMargin + cIdx * colW + colW / 2;
+          svg += `<text class="axis-title" x="${cx.toFixed(2)}" y="${topMargin - 20}" text-anchor="middle">${escapeHtml(c.label)}</text>`;
+          svg += `<text class="tick-subtext" x="${cx.toFixed(2)}" y="${topMargin - 7}" text-anchor="middle">n=${c.n}</text>`;
+        });
+        svg += `<text class="tick-subtext" x="${leftMargin - 12}" y="${topMargin - 10}" text-anchor="end">RANK &middot; MODEL</text>`;
+        svg += `<text class="tick-subtext" x="${leftMargin + gridW + 12}" y="${topMargin - 10}" text-anchor="start">AVG RANK</text>`;
+
+        // Divider between 3 core domains and Overall Reg/Cls if both present
+        const overallIdx = cols.findIndex((c) => c.key === 'overallReg' || c.key === 'overallCls');
+        if (overallIdx > 0) {
+          const divX = leftMargin + overallIdx * colW;
+          svg += `<line x1="${divX.toFixed(2)}" y1="${topMargin - 28}" x2="${divX.toFixed(2)}" y2="${topMargin + gridH}" stroke="var(--border-strong)" stroke-width="2"/>`;
+        }
+
+        // Rows and annotated cells
+        shown.forEach((r, rIdx) => {
+          const y = topMargin + rIdx * rowH;
+          const shortName = r.display_name.length > 21 ? r.display_name.slice(0, 20) + '\u2026' : r.display_name;
+          svg += `<text class="tick-subtext" x="14" y="${(y + rowH / 2 + 3.5).toFixed(2)}" style="${
+            rIdx === 0 ? 'fill:var(--amber);font-weight:700;' : ''
+          }">#${r.rank}</text>`;
+          svg += `<text class="tick-text" x="${leftMargin - 10}" y="${(y + rowH / 2 + 3.5).toFixed(2)}" text-anchor="end" style="fill:var(--text);font-weight:${
+            rIdx < 3 ? '600' : '400'
+          };">${escapeHtml(shortName)}</text>`;
+          svg += `<text class="tick-subtext" x="${leftMargin + gridW + 12}" y="${(y + rowH / 2 + 3.5).toFixed(2)}" text-anchor="start">${r.meanRank.toFixed(2)}</text>`;
+
+          cols.forEach((c, cIdx) => {
+            const x = leftMargin + cIdx * colW;
+            const val = r[c.key];
+            const st = colStats[c.key];
+            if (val === null || !Number.isFinite(val)) {
+              svg += `<rect class="heat-cell" x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${colW.toFixed(2)}" height="${rowH}" fill="var(--surface-alt)"/>`;
+              svg += `<text class="tick-subtext" x="${(x + colW / 2).toFixed(2)}" y="${(y + rowH / 2 + 3.5).toFixed(2)}" text-anchor="middle">\u2014</text>`;
+              return;
+            }
+            const t =
+              normMode === 'column'
+                ? (val - st.min) / Math.max(1e-9, st.max - st.min)
+                : Math.max(0, Math.min(1, val));
+            const { bg, fg } = sampleHeatmapColor(t, isLight);
+            const isBest = Math.abs(val - st.max) < 1e-12;
+            const domRank = st.rankMap.get(r);
+            svg += `<rect class="heat-cell" x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${colW.toFixed(2)}" height="${rowH}" fill="${bg}" data-heat-r="${rIdx}" data-heat-c="${cIdx}"/>`;
+            if (isBest) {
+              svg += `<rect x="${(x + 2.5).toFixed(2)}" y="${(y + 2.5).toFixed(2)}" width="${(colW - 5).toFixed(2)}" height="${rowH - 5}" fill="none" stroke="${fg}" stroke-width="1.2" stroke-dasharray="3 2" pointer-events="none"/>`;
+            }
+            svg += `<text x="${(x + colW / 2).toFixed(2)}" y="${(y + rowH / 2 + 3.8).toFixed(2)}" text-anchor="middle" fill="${fg}" font-size="11" font-weight="${
+              isBest ? '700' : '500'
+            }" pointer-events="none">${val.toFixed(3)}</text>`;
+          });
+        });
+
+        // Compact colorbar footer
+        const cbW = 160;
+        const cbH = 8;
+        const cbX = leftMargin;
+        const cbY = topMargin + gridH + 16;
+        const steps = 16;
+        for (let i = 0; i < steps; i++) {
+          const { bg } = sampleHeatmapColor(i / (steps - 1), isLight);
+          svg += `<rect x="${(cbX + (i * cbW) / steps).toFixed(2)}" y="${cbY}" width="${(cbW / steps + 0.5).toFixed(2)}" height="${cbH}" fill="${bg}"/>`;
+        }
+        svg += `<text class="tick-subtext" x="${cbX - 6}" y="${cbY + 7.5}" text-anchor="end">${normMode === 'column' ? 'Col Low' : '0.00'}</text>`;
+        svg += `<text class="tick-subtext" x="${cbX + cbW + 6}" y="${cbY + 7.5}" text-anchor="start">${normMode === 'column' ? 'Col High' : '1.00'} &middot; dashed frame = column best</text>`;
+
+        svg += '</svg>';
+        el.domainHeatWrap.innerHTML = svg;
+
+        // Hover tooltips on heatmap cells
+        el.domainHeatWrap.querySelectorAll('.heat-cell[data-heat-r]').forEach((rect) => {
+          const rIdx = Number(rect.getAttribute('data-heat-r'));
+          const cIdx = Number(rect.getAttribute('data-heat-c'));
+          const r = shown[rIdx];
+          const c = cols[cIdx];
+          const val = r[c.key];
+          const domRank = colStats[c.key].rankMap.get(r);
+          rect.addEventListener('mouseenter', (ev) => {
+            showTooltip(
+              ev,
+              `<div class="viz-tooltip-title"><span>${escapeHtml(r.display_name)}</span><span class="method-badge ${methodBadgeClass(r.method)}">${escapeHtml(r.method)}</span></div>` +
+                `<div class="viz-tooltip-row"><span>${escapeHtml(c.label)}</span><strong>${fmtScore(val)}</strong></div>` +
+                `<div class="viz-tooltip-row"><span>Domain Rank</span><strong>#${domRank !== undefined ? domRank.toFixed(1) : '\u2014'} / ${filtered.length}</strong></div>` +
+                `<div class="viz-tooltip-row"><span>Datasets</span><strong>${c.n}</strong></div>`
+            );
+          });
+          rect.addEventListener('mousemove', positionTooltip);
+          rect.addEventListener('mouseleave', hideTooltip);
+        });
+      }
+
+      function renderResolutionScatterPanel() {
+        const collapsed = state.collapsed;
+        const metric = state.domain.resMetric;
+        const isRank = metric === 'rank';
+
+        el.resMetricGroup.querySelectorAll('button').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.resMetric === metric);
+        });
+
+        state.domain.resSplitKey = populateSplitSelect(
+          el.resSplitSelect,
+          state.splits,
+          state.domain.resSplitKey || state.selectedSplitKey,
+          (sps) => sps.find((s) => s.split === 'spatial' && s.cellDeg === 10) || sps.find((s) => s.split === 'spatial') || sps[0]
+        );
+
+        if (state.resolutionByModel.size === 0 || !state.domain.resSplitKey) {
+          el.domainResWrap.innerHTML = '';
+          el.domainResLegend.innerHTML = '';
+          el.domainResTakeaway.innerHTML = '';
+          el.domainResEmpty.classList.remove('hidden');
+          return;
+        }
+
+        const sp = state.splits.find((s) => s.key === state.domain.resSplitKey);
+        const { rows: allRows } = computeMacroLeaderboard(collapsed, state.domain.resSplitKey);
+        const filtered = allRows.filter(matchesFilters);
+
+        const getY = (r) => {
+          if (metric === 'reg') return r.overallReg;
+          if (metric === 'cls') return r.overallCls;
+          if (metric === 'rank') return r.meanRank;
+          return r.meanAll;
+        };
+
+        const pts = filtered
+          .map((r) => ({ ...r, yVal: getY(r) }))
+          .filter((r) => r.halfSillKm !== null && r.halfSillKm > 0 && r.yVal !== null && Number.isFinite(r.yVal));
+
+        if (pts.length < 2) {
+          el.domainResWrap.innerHTML = '';
+          el.domainResLegend.innerHTML = '';
+          el.domainResTakeaway.innerHTML = '';
+          el.domainResEmpty.classList.remove('hidden');
+          return;
+        }
+        el.domainResEmpty.classList.add('hidden');
+
+        const metricLbl =
+          metric === 'reg'
+            ? 'Regression R\u00B2'
+            : metric === 'cls'
+              ? 'Classification Acc'
+              : metric === 'rank'
+                ? 'Mean Rank (#1 = best)'
+                : 'Mean Score (floored)';
+
+        el.domainResSubtitle.textContent = `${sp ? sp.label : ''} \u00B7 ${pts.length} configs with semivariogram half-sill measurements`;
+
+        // Correlation between log10(half_sill_km) and performance
+        const logXs = pts.map((p) => Math.log10(p.halfSillKm));
+        const ys = pts.map((p) => p.yVal);
+        const rho = spearmanCorr(logXs, ys);
+        const rPear = pearsonCorr(logXs, ys);
+        const bestPt = pts.slice().sort((a, b) => (isRank ? a.yVal - b.yVal : b.yVal - a.yVal))[0];
+        const finestRes = pts.slice().sort((a, b) => a.halfSillKm - b.halfSillKm)[0];
+
+        const gridKm = sp && sp.split === 'spatial' && sp.cellDeg > 0 ? sp.cellDeg * 111.32 : null;
+        el.domainResTakeaway.innerHTML =
+          `<strong>${escapeHtml(bestPt.display_name)} leads ${escapeHtml(sp ? sp.label : '')} at ` +
+          `<span class="hl-mint">${fmtHalfSill(bestPt.halfSillKm)}</span> implicit resolution ` +
+          `(${isRank ? `#${bestPt.yVal.toFixed(2)}` : fmtScore(bestPt.yVal)})</strong>. ` +
+          `Across ${pts.length} encoders (finest: ${escapeHtml(finestRes.display_name)} at ${fmtHalfSill(finestRes.halfSillKm)}), ` +
+          `log\u2081\u2080(half-sill) vs. ${escapeHtml(metricLbl)} has Spearman <span class="hl-cyan">\u03C1 = ${rho !== null ? fmtSigned(rho, 2) : '\u2014'}</span> ` +
+          `(Pearson r = ${rPear !== null ? fmtSigned(rPear, 2) : '\u2014'}).` +
+          (gridKm !== null ? ` Vertical guide marks the ${escapeHtml(sp.label)} block width (~${Math.round(gridKm).toLocaleString()} km).` : '');
+
+        // --- Build Log10 X-Axis Scatter SVG ---
+        const W = 980;
+        const H = 370;
+        const pad = { top: 24, right: 34, bottom: 52, left: 64 };
+        const plotW = W - pad.left - pad.right;
+        const plotH = H - pad.top - pad.bottom;
+
+        const minLogX = Math.floor(Math.min(...logXs, 1.0) * 10) / 10 - 0.1;
+        const maxLogX = Math.ceil(Math.max(...logXs, gridKm ? Math.log10(gridKm) : 3.3) * 10) / 10 + 0.1;
+
+        const yMinRaw = Math.min(...ys);
+        const yMaxRaw = Math.max(...ys);
+        const ySpan = Math.max(0.05, yMaxRaw - yMinRaw);
+        const yTicks = isRank
+          ? niceTicks(Math.max(1, yMinRaw - 0.6), yMaxRaw + 0.8, 5, true)
+          : niceTicks(yMinRaw - ySpan * 0.08, Math.min(1.02, yMaxRaw + ySpan * 0.08), 5, false);
+        const yMinDom = isRank ? Math.max(1, yTicks.min) : yTicks.min;
+        const yMaxDom = yTicks.max;
+
+        const xAtKm = (km) => pad.left + ((Math.log10(km) - minLogX) / Math.max(1e-9, maxLogX - minLogX)) * plotW;
+        const yAt = (v) => {
+          const frac = (v - yMinDom) / Math.max(1e-9, yMaxDom - yMinDom);
+          return isRank ? pad.top + frac * plotH : pad.top + (1 - frac) * plotH;
+        };
+
+        let svg = `<svg class="viz-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Implicit resolution versus spatial generalization scatter">`;
+
+        // Log X ticks (10, 30, 100, 300, 1000, 3000 km)
+        const kmTicks = [10, 30, 100, 300, 1000, 3000, 10000].filter(
+          (km) => Math.log10(km) >= minLogX - 0.02 && Math.log10(km) <= maxLogX + 0.02
+        );
+        for (const km of kmTicks) {
+          const xx = xAtKm(km);
+          svg += `<line class="grid-line" x1="${xx.toFixed(2)}" y1="${pad.top}" x2="${xx.toFixed(2)}" y2="${pad.top + plotH}"/>`;
+          svg += `<line class="tick-line" x1="${xx.toFixed(2)}" y1="${pad.top + plotH}" x2="${xx.toFixed(2)}" y2="${pad.top + plotH + 5}"/>`;
+          svg += `<text class="tick-text" x="${xx.toFixed(2)}" y="${pad.top + plotH + 19}" text-anchor="middle">${km >= 1000 ? `${km / 1000}k km` : `${km} km`}</text>`;
+        }
+
+        // Y gridlines & ticks
+        for (const t of yTicks.ticks) {
+          if (t < yMinDom - 1e-6 || t > yMaxDom + 1e-6) continue;
+          const yy = yAt(t);
+          svg += `<line class="grid-line" x1="${pad.left}" y1="${yy.toFixed(2)}" x2="${pad.left + plotW}" y2="${yy.toFixed(2)}"/>`;
+          svg += `<line class="tick-line" x1="${pad.left - 5}" y1="${yy.toFixed(2)}" x2="${pad.left}" y2="${yy.toFixed(2)}"/>`;
+          svg += `<text class="tick-text" x="${pad.left - 9}" y="${(yy + 3.5).toFixed(2)}" text-anchor="end">${escapeHtml(fmtTick(t, isRank))}</text>`;
+        }
+
+        // Spatial holdout block width vertical reference line
+        if (gridKm !== null && Math.log10(gridKm) >= minLogX && Math.log10(gridKm) <= maxLogX) {
+          const gx = xAtKm(gridKm);
+          svg += `<line x1="${gx.toFixed(2)}" y1="${pad.top}" x2="${gx.toFixed(2)}" y2="${pad.top + plotH}" stroke="var(--amber)" stroke-width="1.3" stroke-dasharray="4 3" opacity="0.8"/>`;
+          svg += `<text class="tick-subtext" x="${(gx - 5).toFixed(2)}" y="${pad.top + 12}" text-anchor="end" style="fill:var(--amber);">${escapeHtml(sp.label)} grid (~${Math.round(gridKm)} km)</text>`;
+        }
+
+        // Thin bottom & left axes
+        svg += `<line class="axis-line" x1="${pad.left}" y1="${pad.top}" x2="${pad.left}" y2="${pad.top + plotH}"/>`;
+        svg += `<line class="axis-line" x1="${pad.left}" y1="${pad.top + plotH}" x2="${pad.left + plotW}" y2="${pad.top + plotH}"/>`;
+        svg += `<text class="axis-title" x="${(pad.left + plotW / 2).toFixed(2)}" y="${H - 8}" text-anchor="middle">Implicit Spatial Resolution &mdash; Semivariogram Half-Sill (km, log\u2081\u2080 scale) &larr; finer | coarser &rarr;</text>`;
+        svg += `<text class="axis-title" x="15" y="${(pad.top + plotH / 2).toFixed(2)}" text-anchor="middle" transform="rotate(-90 15 ${(pad.top + plotH / 2).toFixed(2)})">${escapeHtml(metricLbl)}</text>`;
+
+        // Choose notable points for direct labels
+        const byPerf = pts.slice().sort((a, b) => (isRank ? a.yVal - b.yVal : b.yVal - a.yVal));
+        const byScale = pts.slice().sort((a, b) => a.halfSillKm - b.halfSillKm);
+        const labelSet = new Set();
+        byPerf.slice(0, 5).forEach((p) => labelSet.add(p.entry_key));
+        byScale.slice(0, 2).forEach((p) => labelSet.add(p.entry_key));
+        byScale.slice(-2).forEach((p) => labelSet.add(p.entry_key));
+        const notableRes = new Set(['mind-3072', 'geoclip', 'gtloc', 'rff3072', 'nerf', 'satclip', 'climplicit', 'sincos', 'tte']);
+        for (const p of byPerf) {
+          if (labelSet.size >= 12) break;
+          if (notableRes.has(p.model_name)) labelSet.add(p.entry_key);
+        }
+
+        const labelCandidates = [];
+        for (const p of pts) {
+          const mv = methodVisual(p.method);
+          const isBest = p.entry_key === bestPt.entry_key;
+          const color = isBest ? 'var(--mint)' : mv.color;
+          const px = xAtKm(p.halfSillKm);
+          const py = yAt(p.yVal);
+          if (isBest) {
+            svg += `<circle cx="${px.toFixed(2)}" cy="${py.toFixed(2)}" r="7.5" fill="none" stroke="var(--mint)" stroke-width="1.2" opacity="0.7" pointer-events="none"/>`;
+          }
+          svg += markerSvg(
+            mv.shape,
+            px,
+            py,
+            isBest ? 4.8 : 4.1,
+            color,
+            mv.hollow,
+            `class="scatter-pt" data-res-entry="${escapeHtml(p.entry_key)}"`
+          );
+          if (labelSet.has(p.entry_key)) {
+            labelCandidates.push({
+              id: p.entry_key,
+              px,
+              py,
+              text: p.display_name,
+              color: isBest ? 'var(--mint)' : 'var(--text)',
+            });
+          }
+        }
+
+        const allResPts = pts.map((p) => ({ px: xAtKm(p.halfSillKm), py: yAt(p.yVal) }));
+        const placed = resolveLabel2D(
+          labelCandidates,
+          {
+            left: pad.left + 6,
+            right: pad.left + plotW - 6,
+            top: pad.top + 6,
+            bottom: pad.top + plotH - 6,
+          },
+          allResPts
+        );
+        for (const l of placed) {
+          const cx = l.x + l.w / 2;
+          const cy = l.y + l.h / 2;
+          const dist = Math.hypot(cx - l.px, cy - l.py);
+          if (dist > 18) {
+            svg += `<line class="leader-line" x1="${l.px.toFixed(2)}" y1="${l.py.toFixed(2)}" x2="${cx.toFixed(2)}" y2="${cy.toFixed(2)}" stroke="${l.color}"/>`;
+          }
+          svg += `<text class="direct-label" data-res-entry="${escapeHtml(l.id)}" x="${l.x.toFixed(2)}" y="${(l.y + 10.5).toFixed(2)}" fill="${l.color}">${escapeHtml(l.text)}</text>`;
+        }
+
+        svg += '</svg>';
+        el.domainResWrap.innerHTML = svg;
+
+        const uniqueMethods = Array.from(new Set(pts.map((p) => p.method)));
+        el.domainResLegend.innerHTML =
+          uniqueMethods
+            .map((m) => {
+              const mv = methodVisual(m);
+              return `<span class="viz-legend-static">${legendGlyphSvg(mv, 11)}<span>${escapeHtml(m)}</span></span>`;
+            })
+            .join('') +
+          `<span class="viz-legend-static">${legendGlyphSvg({ color: 'var(--mint)', shape: 'circle', hollow: false }, 11)}<span>Best</span></span>` +
+          `<span class="viz-legend-hint">Hover any point for half-sill, suggested grid &amp; score</span>`;
+
+        const ptMap = new Map(pts.map((p) => [p.entry_key, p]));
+        el.domainResWrap.querySelectorAll('[data-res-entry]').forEach((node) => {
+          const p = ptMap.get(node.getAttribute('data-res-entry'));
+          if (!p) return;
+          node.addEventListener('mouseenter', (ev) => {
+            showTooltip(
+              ev,
+              `<div class="viz-tooltip-title"><span>${escapeHtml(p.display_name)}</span><span class="method-badge ${methodBadgeClass(p.method)}">${escapeHtml(p.method)}</span></div>` +
+                `<div class="viz-tooltip-row"><span>Half-Sill</span><strong>${fmtHalfSill(p.halfSillKm)}</strong></div>` +
+                (p.resolution && Number.isFinite(p.resolution.suggested_grid_deg)
+                  ? `<div class="viz-tooltip-row"><span>Suggested Grid</span><strong>${p.resolution.suggested_grid_deg.toFixed(2)}&deg; (${fmtHalfSill(p.resolution.suggested_grid_km)})</strong></div>`
+                  : '') +
+                `<div class="viz-tooltip-row"><span>${escapeHtml(metricLbl)}</span><strong>${isRank ? `#${p.yVal.toFixed(2)}` : fmtScore(p.yVal)}</strong></div>` +
+                `<div class="viz-tooltip-row"><span>Embedding Dim</span><strong>${fmtDim(p.feature_dim)}</strong></div>`
+            );
+          });
+          node.addEventListener('mousemove', positionTooltip);
+          node.addEventListener('mouseleave', hideTooltip);
+        });
+      }
+
+      // =========================================================================
+      // View Dispatcher & Data Loading
+      // =========================================================================
+
+      function renderCurrentView() {
+        hideTooltip();
+        el.viewTabs.forEach((btn) => {
+          const active = btn.dataset.view === state.view;
+          btn.classList.toggle('active', active);
+          btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+
+        el.macroSection.classList.toggle('hidden', state.view !== 'macro');
+        el.decaySection.classList.toggle('hidden', state.view !== 'decay');
+        el.shiftSection.classList.toggle('hidden', state.view !== 'shift');
+        el.domainSection.classList.toggle('hidden', state.view !== 'domain');
+        el.datasetSection.classList.toggle('hidden', state.view !== 'dataset');
+
+        renderSplitSelector();
+
+        if (state.view === 'macro') {
+          renderMacro();
+        } else if (state.view === 'decay') {
+          renderDecayView();
+        } else if (state.view === 'shift') {
+          renderShiftView();
+        } else if (state.view === 'domain') {
+          renderDomainView();
+        } else {
           renderDatasetView();
         }
       }
@@ -2053,6 +4964,7 @@
         }
 
         state.rawRows = normalized;
+        state.collapsed = collapseDatasetScores(normalized);
         state.sourceLabel = sourceLabel;
         showBanner('', '');
 
@@ -2065,6 +4977,7 @@
               split: r.split,
               cellDeg: r.cell_deg,
               label: splitLabel(r.split, r.cell_deg),
+              shortLabel: splitShortLabel(r.split, r.cell_deg),
             });
           }
         }
@@ -2090,11 +5003,10 @@
         });
         state.activeMethods.clear();
 
-        const collapsed = collapseDatasetScores(normalized);
         setStatus('ok', 'Loaded', sourceLabel);
-        renderStatsPills(collapsed);
+        renderStatsPills(state.collapsed);
         renderMethodPills();
-        renderDatasetDropdown(collapsed);
+        renderDatasetDropdown(state.collapsed);
         renderCurrentView();
       }
 
@@ -2146,8 +5058,8 @@
             const text = await resp.text();
             if (text && text.includes('model_name') && text.includes('half_sill_km')) {
               state.resolutionByModel = parseResolutionCSV(text);
-              if (state.rawRows.length > 0 && state.view === 'macro') {
-                renderMacro();
+              if (state.rawRows.length > 0 && ['macro', 'domain', 'shift'].includes(state.view)) {
+                renderCurrentView();
               }
               return;
             }
@@ -2159,6 +5071,7 @@
 
       // --- Copy Markdown ---
       function tableToMarkdown(tableEl) {
+        if (!tableEl) return '';
         const ths = Array.from(tableEl.querySelectorAll('thead th')).map((th) => {
           const clone = th.cloneNode(true);
           clone.querySelectorAll('.sort-arrow').forEach((n) => n.remove());
@@ -2181,23 +5094,30 @@
         return lines.join('\n');
       }
 
-      // --- Wire up events ---
-      el.tabMacro.addEventListener('click', () => {
-        state.view = 'macro';
-        el.tabMacro.classList.add('active');
-        el.tabMacro.setAttribute('aria-selected', 'true');
-        el.tabDataset.classList.remove('active');
-        el.tabDataset.setAttribute('aria-selected', 'false');
-        renderCurrentView();
-      });
+      function domainMatrixToMarkdown() {
+        const exp = state.domain.lastMatrixExport;
+        if (!exp || exp.rows.length === 0) return '';
+        const header = ['Rank', 'Model', 'Method', ...exp.cols.map((c) => c.label)];
+        const sep = header.map((_, i) => (i < 3 ? '---' : '---:'));
+        const rows = exp.rows.map((r) => [
+          `#${r.rank}`,
+          r.display_name,
+          r.method,
+          ...exp.cols.map((c) => fmtScore(r[c.key])),
+        ]);
+        return [
+          `| ${header.join(' | ')} |`,
+          `| ${sep.join(' | ')} |`,
+          ...rows.map((r) => `| ${r.join(' | ')} |`),
+        ].join('\n');
+      }
 
-      el.tabDataset.addEventListener('click', () => {
-        state.view = 'dataset';
-        el.tabDataset.classList.add('active');
-        el.tabDataset.setAttribute('aria-selected', 'true');
-        el.tabMacro.classList.remove('active');
-        el.tabMacro.setAttribute('aria-selected', 'false');
-        renderCurrentView();
+      // --- Wire up events ---
+      el.viewTabs.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.view = btn.dataset.view;
+          renderCurrentView();
+        });
       });
 
       el.searchInput.addEventListener('input', (ev) => {
@@ -2208,6 +5128,82 @@
       el.datasetSelect.addEventListener('change', (ev) => {
         state.selectedDataset = ev.target.value;
         renderDatasetView();
+      });
+
+      // Decay controls
+      el.decayMetricGroup.querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const next = btn.dataset.decayMetric;
+          state.decay.metric = next;
+          if (['random', 'finest', 'coarsest', 'absDrop', 'slope'].includes(state.decay.sortCol)) {
+            state.decay.sortDir = next === 'rank' ? 'asc' : 'desc';
+          }
+          renderDecayView();
+        });
+      });
+
+      el.decayResetPins.addEventListener('click', () => {
+        state.pinnedEntries.clear();
+        renderCurrentView();
+      });
+
+      // Distribution Shift controls
+      el.shiftScaleSelect.addEventListener('change', (ev) => {
+        state.shift.targetSplitKey = ev.target.value;
+        renderShiftSpatialPanel();
+      });
+
+      el.shiftMetricGroup.querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.shift.metric = btn.dataset.shiftMetric;
+          renderShiftSpatialPanel();
+        });
+      });
+
+      el.shiftUrAggGroup.querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.shift.urAgg = btn.dataset.urAgg;
+          renderShiftUrbanRuralPanel();
+        });
+      });
+
+      el.shiftUrLimitGroup.querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.shift.urLimit = Number(btn.dataset.urLimit);
+          renderShiftUrbanRuralPanel();
+        });
+      });
+
+      // Domain & Scale controls
+      el.domainSplitSelect.addEventListener('change', (ev) => {
+        state.domain.splitKey = ev.target.value;
+        renderDomainHeatmapPanel();
+      });
+
+      el.domainNormGroup.querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.domain.norm = btn.dataset.domainNorm;
+          renderDomainHeatmapPanel();
+        });
+      });
+
+      el.domainLimitGroup.querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.domain.limit = Number(btn.dataset.domainLimit);
+          renderDomainHeatmapPanel();
+        });
+      });
+
+      el.resSplitSelect.addEventListener('change', (ev) => {
+        state.domain.resSplitKey = ev.target.value;
+        renderResolutionScatterPanel();
+      });
+
+      el.resMetricGroup.querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.domain.resMetric = btn.dataset.resMetric;
+          renderResolutionScatterPanel();
+        });
       });
 
       el.macroTable.querySelectorAll('thead th[data-sort]').forEach((th) => {
@@ -2256,8 +5252,20 @@
       });
 
       el.copyMdBtn.addEventListener('click', async () => {
-        const tbl = state.view === 'macro' ? el.macroTable : document.getElementById('dataset-table');
-        const md = tableToMarkdown(tbl);
+        let md = '';
+        if (state.view === 'macro') {
+          md = tableToMarkdown(el.macroTable);
+        } else if (state.view === 'decay') {
+          md = tableToMarkdown(document.getElementById('decay-table'));
+        } else if (state.view === 'shift') {
+          const a = tableToMarkdown(document.getElementById('shift-spatial-table'));
+          const b = tableToMarkdown(document.getElementById('shift-ur-table'));
+          md = [a, b].filter(Boolean).join('\n\n');
+        } else if (state.view === 'domain') {
+          md = domainMatrixToMarkdown();
+        } else {
+          md = tableToMarkdown(document.getElementById('dataset-table'));
+        }
         if (!md) return;
         try {
           await navigator.clipboard.writeText(md);
@@ -2291,6 +5299,7 @@
         document.documentElement.setAttribute('data-theme', next);
         localStorage.setItem('coordbench-theme', next);
         syncThemeButton();
+        if (state.rawRows.length > 0) renderCurrentView();
       });
 
       initTheme();
