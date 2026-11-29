@@ -230,6 +230,12 @@ def _build_parser() -> argparse.ArgumentParser:
     lb_parser.add_argument(
         '--split', default=None, help='Optional split filter (e.g. random or spatial).'
     )
+    lb_parser.add_argument(
+        '--cls-metric',
+        default='accuracy',
+        choices=('accuracy', 'balanced_accuracy', 'macro_f1', 'cohen_kappa'),
+        help="Classification metric column to aggregate (default: 'accuracy').",
+    )
 
     return parser
 
@@ -380,7 +386,7 @@ def _cmd_leaderboard(args: argparse.Namespace) -> int:
 
     try:
         ranks, metrics = summarize_results(
-            args.csv, method=args.method, split=args.split
+            args.csv, method=args.method, split=args.split, cls_metric=args.cls_metric
         )
     except (FileNotFoundError, ValueError) as err:
         raise ConfigError(str(err)) from err
