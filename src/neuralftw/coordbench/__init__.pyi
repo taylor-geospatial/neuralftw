@@ -37,7 +37,14 @@ from .datasets import (
     load_benchmarks,
     load_config,
 )
-from .leaderboard import bench_scores, leaderboard, summarize_results
+from .leaderboard import (
+    METHOD_DISPLAY_OVERRIDES,
+    MODEL_DISPLAY_NAMES,
+    bench_scores,
+    format_model_name,
+    leaderboard,
+    summarize_results,
+)
 from .run import (
     CSV_COLUMNS,
     RESUME_KEY_COLS,
@@ -58,6 +65,8 @@ __all__: tuple[str, ...] = (
     'FAMILY_BENCHMARKS',
     'FAMILY_LOADERS',
     'LAND',
+    'METHOD_DISPLAY_OVERRIDES',
+    'MODEL_DISPLAY_NAMES',
     'OFFICIAL_FAMILIES',
     'PDFM_NON_TASK',
     'R2_FLOOR',
@@ -81,6 +90,7 @@ __all__: tuple[str, ...] = (
     'bench_scores',
     'dump_coord_config_yaml',
     'family_of',
+    'format_model_name',
     'leaderboard',
     'list_benchmarks',
     'list_families',
