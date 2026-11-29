@@ -1069,12 +1069,22 @@ def _resolve_encoder(
     return built, model_name, preset.target
 
 
+def _same_coords(a: CoordBenchmark, b: CoordBenchmark) -> bool:
+    """Return True when two benchmarks share identical ``(lat, lon, year)`` arrays."""
+    if not (np.array_equal(a.lat, b.lat) and np.array_equal(a.lon, b.lon)):
+        return False
+    if a.year is None or b.year is None:
+        return a.year is b.year
+    return bool(np.array_equal(a.year, b.year, equal_nan=True))
+
+
 def run_coordbench(
     cfg: CoordConfig,
     *,
     root: Path | None = None,
     repo_id: str | None = None,
     encoder: LocationEncoder | None = None,
+    benchmarks: Sequence[CoordBenchmark] | None = None,
 ) -> list[CoordResult]:
     """Run a configured CoordBench evaluation suite and persist CSV results.
 
@@ -1084,6 +1094,9 @@ def run_coordbench(
         repo_id: Optional Hugging Face dataset repo id overriding ``COORDBENCH_REPO``.
         encoder: Optional pre-built :class:`~neuralftw.models.LocationEncoder` instance
             bypassing preset resolution and model construction.
+        benchmarks: Optional pre-loaded :class:`CoordBenchmark` sequence bypassing
+            parquet/HF Hub loading (useful when evaluating multiple models on one
+            dataset without redundant downloads or disk reads).
 
     Returns:
         List of newly computed :class:`CoordResult` rows written to ``cfg.output.file``.
@@ -1096,7 +1109,11 @@ def run_coordbench(
     resolved_encoder, model_name, model_target = _resolve_encoder(cfg, encoder)
     completed = _load_completed_keys(cfg.output.file) if cfg.output.resume else set()
 
-    benchmarks = load_benchmarks(cfg.datasets, root=root, repo_id=repo_id)
+    resolved_benchmarks = (
+        list(benchmarks)
+        if benchmarks is not None
+        else load_benchmarks(cfg.datasets, root=root, repo_id=repo_id)
+    )
 
     cities_lat: NDArray[np.float64] | None = None
     cities_lon: NDArray[np.float64] | None = None
@@ -1104,7 +1121,9 @@ def run_coordbench(
         cities_lat, cities_lon = load_geonames_cities(cfg.evaluation.cities_path)
 
     all_results: list[CoordResult] = []
-    for bench in benchmarks:
+    cached_bench: CoordBenchmark | None = None
+    cached_features: NDArray[np.float32] | None = None
+    for bench in resolved_benchmarks:
         if _benchmark_fully_completed(bench, cfg, model_name, completed):
             continue
 
@@ -1140,7 +1159,18 @@ def run_coordbench(
         if resolved_encoder is not None and any(
             m not in _SPATIAL_METHODS for m in methods
         ):
-            features = resolved_encoder.encode(bench.lon, bench.lat, year=bench.year)
+            if (
+                cached_bench is not None
+                and cached_features is not None
+                and _same_coords(cached_bench, bench)
+            ):
+                features = cached_features
+            else:
+                features = resolved_encoder.encode(
+                    bench.lon, bench.lat, year=bench.year
+                )
+                cached_bench = bench
+                cached_features = features
 
         bench_results: list[CoordResult] = []
         if not use_official and cfg.evaluation.split == 'urban_rural_stratified':
