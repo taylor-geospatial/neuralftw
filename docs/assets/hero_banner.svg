@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 280" width="1200" height="280" role="img" aria-label="NeuralFTW — Geographic INR Model Zoo and CoordBench Evaluation Harness">
+  <defs>
+    <pattern id="dotgrid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#ffffff" fill-opacity="0.06"/>
+    </pattern>
+    <linearGradient id="accentBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#4ade80"/>
+      <stop offset="55%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#a78bfa"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer card -->
+  <rect x="4" y="4" width="1188" height="268" rx="12" fill="#0d1117" stroke="#273244" stroke-width="2"/>
+  <rect x="4" y="4" width="1188" height="268" rx="12" fill="url(#dotgrid)"/>
+  <rect x="4" y="4" width="1188" height="5" rx="2" fill="url(#accentBar)"/>
+
+  <!-- Pixel-art Earth globe (scaled 4x -> 64x64) -->
+  <g transform="translate(46, 54) scale(4)" shape-rendering="crispEdges">
+    <rect x="5" y="1" width="6" height="1" fill="#38bdf8"/>
+    <rect x="3" y="2" width="2" height="1" fill="#38bdf8"/>
+    <rect x="11" y="2" width="2" height="1" fill="#38bdf8"/>
+    <rect x="2" y="3" width="1" height="2" fill="#38bdf8"/>
+    <rect x="13" y="3" width="1" height="2" fill="#38bdf8"/>
+    <rect x="1" y="5" width="1" height="6" fill="#38bdf8"/>
+    <rect x="14" y="5" width="1" height="6" fill="#38bdf8"/>
+    <rect x="2" y="11" width="1" height="2" fill="#38bdf8"/>
+    <rect x="13" y="11" width="1" height="2" fill="#38bdf8"/>
+    <rect x="3" y="13" width="2" height="1" fill="#38bdf8"/>
+    <rect x="11" y="13" width="2" height="1" fill="#38bdf8"/>
+    <rect x="5" y="14" width="6" height="1" fill="#38bdf8"/>
+    <rect x="5" y="2" width="6" height="12" fill="#1d4ed8"/>
+    <rect x="3" y="3" width="10" height="10" fill="#1d4ed8"/>
+    <rect x="2" y="5" width="12" height="6" fill="#1d4ed8"/>
+    <rect x="4" y="3" width="2" height="1" fill="#60a5fa"/>
+    <rect x="3" y="4" width="1" height="2" fill="#60a5fa"/>
+    <rect x="6" y="2" width="4" height="1" fill="#e6edf3"/>
+    <rect x="6" y="13" width="4" height="1" fill="#e6edf3"/>
+    <rect x="4" y="4" width="3" height="2" fill="#4ade80"/>
+    <rect x="3" y="6" width="3" height="2" fill="#4ade80"/>
+    <rect x="5" y="8" width="2" height="2" fill="#22c55e"/>
+    <rect x="5" y="10" width="2" height="2" fill="#22c55e"/>
+    <rect x="9" y="4" width="3" height="2" fill="#4ade80"/>
+    <rect x="8" y="6" width="4" height="2" fill="#4ade80"/>
+    <rect x="9" y="8" width="3" height="3" fill="#22c55e"/>
+    <rect x="10" y="11" width="2" height="1" fill="#22c55e"/>
+  </g>
+
+  <!-- Title block -->
+  <text x="134" y="76" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600" letter-spacing="2.4" fill="#4ade80">TAYLOR GEOSPATIAL · OPEN EVALUATION HARNESS</text>
+  <text x="134" y="118" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="42" font-weight="800" letter-spacing="1" fill="#e6edf3">NeuralFTW</text>
+  <text x="380" y="113" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" font-weight="600" fill="#38bdf8">/ CoordBench</text>
+  <text x="134" y="150" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="16" fill="#9fb0c7">Standardized evaluation harness &amp; multi-format quantized model zoo for geographic INRs.</text>
+
+  <!-- Pipeline cards -->
+  <!-- Card 1: Input -->
+  <rect x="48" y="180" width="232" height="68" rx="7" fill="#131922" stroke="#273244" stroke-width="1.5"/>
+  <text x="64" y="203" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600" letter-spacing="1.2" fill="#38bdf8">01 · UNIVERSAL I/O</text>
+  <text x="64" y="224" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700" fill="#e6edf3">WGS84 (lon, lat)</text>
+  <text x="64" y="240" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#8b9bb4">Optional year · month</text>
+
+  <!-- Arrow 1 -->
+  <path d="M286 214 L312 214 M306 208 L313 214 L306 220" stroke="#4ade80" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Card 2: Model Zoo -->
+  <rect x="320" y="180" width="290" height="68" rx="7" fill="#131922" stroke="#394963" stroke-width="1.5"/>
+  <text x="336" y="203" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600" letter-spacing="1.2" fill="#4ade80">02 · MULTI-FORMAT ZOO</text>
+  <text x="336" y="224" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700" fill="#e6edf3">37+ Geographic INRs</text>
+  <text x="336" y="240" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#8b9bb4">Safetensors · ONNX FP32/16/INT8/4</text>
+
+  <!-- Arrow 2 -->
+  <path d="M616 214 L642 214 M636 208 L643 214 L636 220" stroke="#38bdf8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Card 3: CoordBench -->
+  <rect x="650" y="180" width="268" height="68" rx="7" fill="#131922" stroke="#273244" stroke-width="1.5"/>
+  <text x="666" y="203" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600" letter-spacing="1.2" fill="#facc15">03 · EVAL HARNESS</text>
+  <text x="666" y="224" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700" fill="#e6edf3">CoordBench (60+ Tasks)</text>
+  <text x="666" y="240" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#8b9bb4">0°–40° Spatial CV · Urban/Rural</text>
+
+  <!-- Arrow 3 -->
+  <path d="M924 214 L950 214 M944 208 L951 214 L944 220" stroke="#a78bfa" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Card 4: Deploy & Compare -->
+  <rect x="958" y="180" width="194" height="68" rx="7" fill="#131922" stroke="#273244" stroke-width="1.5"/>
+  <text x="974" y="203" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600" letter-spacing="1.2" fill="#a78bfa">04 · DEPLOY</text>
+  <text x="974" y="224" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700" fill="#e6edf3">WebGPU &amp; Edge</text>
+  <text x="974" y="240" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#8b9bb4">Leaderboard · Live Map</text>
+</svg>

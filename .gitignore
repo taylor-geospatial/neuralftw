@@ -225,3 +225,4 @@ __marimo__/
 # Track bundled data assets even when user global gitignore ignores *.parquet / *.npz
 !src/neuralftw/data/*.parquet
 !src/neuralftw/data/*.npz
+_site/
