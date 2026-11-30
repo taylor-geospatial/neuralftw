@@ -1,10 +1,12 @@
 # Model Zoo & I/O Contract
 
-All stripped location-encoder checkpoints and dynamic-batch ONNX exports live in [`taylor-geospatial/neuralftw-zoo`](https://huggingface.co/taylor-geospatial/neuralftw-zoo) (with MIND FP32 weights hosted at [`taylor-geospatial/MIND`](https://huggingface.co/taylor-geospatial/MIND)). Every model runs in pure PyTorch with zero third-party wrapper dependencies (`rshf`, `geoclip`, `transformers`, or runtime `git clone`s are not required).
+Stripped location-encoder checkpoints and dynamic-batch ONNX exports live in [`taylor-geospatial/neuralftw-zoo`](https://huggingface.co/taylor-geospatial/neuralftw-zoo).
+MIND FP32 weights stay in [`taylor-geospatial/MIND`](https://huggingface.co/taylor-geospatial/MIND), and the Galileo and TerraMind foundation-model checkpoints load directly from their upstream Hugging Face repos.
+Every preset runs in pure PyTorch with no external model wrappers (`rshf`, `geoclip`, `terratorch`, `transformers`, or runtime `git clone`s are not needed).
 
-## Registered Presets
+## Registered Presets (40)
 
-| Preset | Family | Temporal Input (Default) | `embed_dim` | Weight Source | Stripped Size | License |
+| Preset | Family | Temporal Input (Default) | `embed_dim` | Weight Source | Size | License |
 |---|---|---|---:|---|---:|---|
 | `sincos` | Analytic | Time-invariant | 4 | None | — | MIT |
 | `xyz` | Analytic | Time-invariant | 3 | None | — | MIT |
@@ -32,8 +34,8 @@ All stripped location-encoder checkpoints and dynamic-batch ONNX exports live in
 | `tte` | Neural INR | Time-invariant | 512 | `neuralftw-zoo` | 13.7 MB | MIT |
 | `terranova` | Neural INR | Time-invariant | 256 | `neuralftw-zoo` | 200.8 MB | CC-BY-4.0 |
 | `terranova-st` | Neural INR | Optional `year` 1900–2035 (`2020`) | 256 | `neuralftw-zoo` | 614.9 MB | CC-BY-4.0 |
-| `csp-inat` | Neural INR | Time-invariant | 256 | `neuralftw-zoo` | 0.79 MB | Unlicensed* |
-| `csp-fmow` | Neural INR | Time-invariant | 256 | `neuralftw-zoo` | 0.79 MB | Unlicensed* |
+| `csp-inat` | Neural INR | Time-invariant | 256 | `neuralftw-zoo` | 0.79 MB | Unlicensed\* |
+| `csp-fmow` | Neural INR | Time-invariant | 256 | `neuralftw-zoo` | 0.79 MB | Unlicensed\* |
 | `osmgraphclip` | Neural INR | Time-invariant | 256 | `neuralftw-zoo` | 4.86 MB | Apache-2.0 |
 | `osmgraphclip-ms-l10` | Neural INR | Time-invariant | 256 | `neuralftw-zoo` | 1.78 MB | Apache-2.0 |
 | `osmgraphclip-a-l40` | Neural INR | Time-invariant | 256 | `neuralftw-zoo` | 4.86 MB | Apache-2.0 |
@@ -41,8 +43,14 @@ All stripped location-encoder checkpoints and dynamic-batch ONNX exports live in
 | `gtloc` | Neural INR | Time-invariant | 512 | `neuralftw-zoo` | 37.8 MB | CC-BY-NC-4.0 |
 | `hydroloc` | Neural INR | Time-invariant | 512 (MRL) | `neuralftw-zoo` | 4.21 MB | Apache-2.0 |
 | `geoclosp` | Neural INR | Time-invariant | 384 | `neuralftw-zoo` | 2.18 MB | CreativeML-OpenRAIL-M |
+| `galileo-tiny` | EO Foundation Model | Time-invariant | 192 | `nasaharvest/galileo` | 22.9 MB | Apache-2.0 |
+| `galileo-tiny-dec` | EO Foundation Model | Fixed seasonal `[1,4,7,10]` | 768 | `nasaharvest/galileo` | 30.4 MB | Apache-2.0 |
+| `terramind-base` | EO Foundation Model | Time-invariant | 768 | `ibm-esa-geospatial/TerraMind-1.0-base` | 1.52 GB | Apache-2.0 |
 | `aef` | Embedding Product | Optional `year` 2017–2025 (`2021`) | 64 | Zarr S3 (`tge-labs/aef-mosaic`) | Streams | CC-BY-4.0 |
 | `tessera` | Embedding Product | Optional `year` 2017–2025 (`2021`) | 128 | Zarr S3 (`tessera/v1.1-dclimate`) | Streams | CC-BY-4.0 |
 
-!!! note "License & Attribution"
-    Code in NeuralFTW is MIT-licensed. Bundled urban/rural city coordinates (`cities15000.parquet`) are derived from [GeoNames](https://www.geonames.org/) under CC-BY-4.0. Individual pretrained checkpoints carry their respective upstream licenses (including **CC-BY-4.0** for Climplicit, TerraNova, AlphaEarth, and TESSERA; **CC-BY-NC-4.0** non-commercial for GT-Loc; **CreativeML-OpenRAIL-M** for GeoCLOSP-RN; MIT for LE-SINR; and Apache-2.0 for HydroLoc, trained on [`isaaccorley/hydro`](https://huggingface.co/datasets/isaaccorley/hydro)). \*`csp-inat` and `csp-fmow` originate from the upstream CSP release (Mai et al., ICML 2023) without an explicit license file and are marked unlicensed pending author confirmation.
+!!! note "Licenses and Attribution"
+    NeuralFTW code is MIT-licensed.
+    Bundled city coordinates (`cities15000.parquet`) come from [GeoNames](https://www.geonames.org/) under CC-BY-4.0.
+    Pretrained checkpoints keep their upstream licenses, including CC-BY-4.0 for Climplicit, TerraNova, AlphaEarth, and TESSERA, CC-BY-NC-4.0 (non-commercial) for GT-Loc, CreativeML-OpenRAIL-M for GeoCLOSP-RN, and Apache-2.0 for HydroLoc (trained on [`isaaccorley/hydro`](https://huggingface.co/datasets/isaaccorley/hydro)).
+    \*`csp-inat` and `csp-fmow` come from the CSP release (Mai et al., ICML 2023), which carries no license file and is marked unlicensed pending author confirmation.

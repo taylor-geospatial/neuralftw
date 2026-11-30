@@ -1,28 +1,25 @@
 # CLI & CoordBench Runner
 
-The `neuralftw` CLI is designed for fast discovery and reproducible, resumable benchmarking. Metadata commands (`models`, `datasets`, `coord --dry-run`) start instantaneously without importing `torch`, `numpy`, or `pandas`.
+Discovery commands (`neuralftw models`, `neuralftw datasets`, and `neuralftw coord --dry-run`) run without importing `torch`, `numpy`, or `pandas`.
 
-## Inspecting Models & Datasets
+## Inspecting Models and Datasets
 
 ```bash
-# List all registered model presets or inspect a single preset YAML
-neuralftw models
-neuralftw models mind
-
-# List CoordBench dataset families and benchmark names
-neuralftw datasets
-neuralftw datasets --official
+neuralftw models                # List all 40 presets
+neuralftw models mind           # Print one preset YAML
+neuralftw datasets              # List dataset families and names
+neuralftw datasets --official   # List datasets with official test splits
 ```
 
-## Running CoordBench Evaluations
+## Running Evaluations
 
-### Standard Random & Spatial Block-CV Sweep
+### Random and Spatial Block-CV Sweeps
 
 ```bash
-# Validate configuration and inspect effective YAML without running
+# Validate a run and print the resolved YAML config without executing
 neuralftw coord --model mind --datasets official --split both --cell-deg 2 10 20 --dry-run
 
-# Run random + multi-scale spatial block-CV sweep with atomic CSV resume
+# Run random and multi-scale spatial block CV with atomic CSV resume
 neuralftw coord \
   --model satclip \
   --datasets worldclim satclip-air-temp \
@@ -33,7 +30,7 @@ neuralftw coord \
   --resume
 ```
 
-### Urban / Rural Domain Shift Evaluation
+### Urban and Rural Holdouts
 
 Uses the bundled GeoNames `cities15000.parquet` gazetteer (`urban <= 10 km`, `rural >= 50 km`):
 
@@ -46,18 +43,16 @@ neuralftw coord \
   --output results/urban_rural.csv
 ```
 
-### Encoder-Free Spatial Interpolation Baselines
+### Encoder-Free Spatial Baselines
 
-Run `idw`, `kriging`, `matern` (Spherical Matérn Nyström), `gbm` (Rotated-Coord HistGradientBoosting), or `rfsi` (Random Forest Spatial Interpolation) with the exact same splits:
+Evaluate `idw`, `kriging`, `matern` (Spherical Matérn Nyström), `gbm` (rotated-coordinate `HistGradientBoosting`), or `rfsi` (Random Forest Spatial Interpolation) on the same folds:
 
 ```bash
 neuralftw coord --model matern --methods matern --datasets air_temp --split spatial --cell-deg 10
 neuralftw coord --model rfsi   --methods rfsi   --datasets air_temp --split both --cell-deg 10
 ```
 
-### Evaluating Your Own Local Model from the CLI
-
-Evaluate any importable `LocationEncoder` subclass without registering a YAML preset:
+### Evaluating a Local Model Without Registering a Preset
 
 ```bash
 neuralftw coord \
@@ -68,7 +63,7 @@ neuralftw coord \
   --split both
 ```
 
-## Generating Leaderboards
+## Summarizing Results
 
 ```bash
 neuralftw leaderboard results/coordbench_results.csv \
@@ -78,10 +73,10 @@ neuralftw leaderboard results/coordbench_results.csv \
   --reg-metric r2
 ```
 
-Supported `--cls-metric` values: `balanced_accuracy`, `accuracy`, `macro_f1`, `cohen_kappa`.  
-Supported `--reg-metric` values: `r2`, `spearman_r`, `pearson_r`, `nmae`.
+- `--cls-metric`: `balanced_accuracy`, `accuracy`, `macro_f1`, `cohen_kappa`.
+- `--reg-metric`: `r2`, `spearman_r`, `pearson_r`, `nmae`.
 
-## Programmatic Runner
+## Python Runner
 
 ```python
 from neuralftw.coordbench import (
