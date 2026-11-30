@@ -7,6 +7,7 @@ from . import (
     climplicit,
     csp,
     encoders,
+    galileo,
     geoclosp,
     gtloc,
     hydroloc,
@@ -19,6 +20,7 @@ from . import (
     rff_capsule,
     satclip,
     sinr,
+    terramind,
     terranova,
     tte,
 )
@@ -47,6 +49,7 @@ from .encoders import (
     SphericalHarmonicLocationEncoder,
     XYZLocationEncoder,
 )
+from .galileo import Galileo_Weights, GalileoLocationEncoder
 from .geoclosp import GeoCLOSP_Weights, GeoCLOSPLocationEncoder
 from .gtloc import GTLoc_Weights, GTLocLocationEncoder
 from .hydroloc import HydroLoc_Weights, HydroLocLocationEncoder
@@ -109,6 +112,7 @@ from .satclip import (
     StableAnalyticSphericalHarmonics,
 )
 from .sinr import ResLayer, SINR_Weights, SINRLocationEncoder, SINRNet
+from .terramind import TerraMind_Weights, TerraMindLocationEncoder
 from .terranova import (
     MultiResolutionHashEncoding,
     ResidualMLPDecoder,
@@ -153,6 +157,8 @@ __all__: tuple[str, ...] = (
     'GAIR_Weights',
     'GTLocLocationEncoder',
     'GTLoc_Weights',
+    'GalileoLocationEncoder',
+    'Galileo_Weights',
     'GaussianEncoding',
     'GeoCLIPLocationEncoder',
     'GeoCLIP_Weights',
@@ -198,6 +204,8 @@ __all__: tuple[str, ...] = (
     'TTE_Weights',
     'TaxaBindLocationEncoder',
     'TaxaBind_Weights',
+    'TerraMindLocationEncoder',
+    'TerraMind_Weights',
     'TerraNovaLocationEncoder',
     'TerraNovaLocationNet',
     'TerraNovaSTFusion',
@@ -215,6 +223,7 @@ __all__: tuple[str, ...] = (
     'csp',
     'encoders',
     'gair',
+    'galileo',
     'geoclip',
     'geoclosp',
     'get_model',
@@ -238,6 +247,7 @@ __all__: tuple[str, ...] = (
     'sinr',
     'sled',
     'taxabind',
+    'terramind',
     'terranova',
     'tte',
     'unregister_model',

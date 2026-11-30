@@ -39,6 +39,8 @@ EXPECTED_PRESETS: tuple[str, ...] = (
     'csp-fmow',
     'csp-inat',
     'gair',
+    'galileo-tiny',
+    'galileo-tiny-dec',
     'geoclip',
     'geoclosp',
     'gtloc',
@@ -66,6 +68,7 @@ EXPECTED_PRESETS: tuple[str, ...] = (
     'sled-s2',
     'spherical-harmonics',
     'taxabind',
+    'terramind-base',
     'terranova',
     'terranova-st',
     'tessera',
@@ -201,11 +204,36 @@ class TestPackagedPresets:
             'gtloc',
             'hydroloc',
             'geoclosp',
+            'galileo-tiny',
+            'galileo-tiny-dec',
+            'terramind-base',
         ],
     )
     def test_neural_presets_build_with_uninitialized_weights(self, name: str) -> None:
         extra: dict[str, Any] = {'weights': None, 'device': 'cpu'}
-        if name == 'terranova-st':
+        if name in {'galileo-tiny', 'galileo-tiny-dec'}:
+            extra.update(
+                {
+                    'embed_dim': 16,
+                    'depth': 1,
+                    'num_heads': 2,
+                    'mlp_ratio': 2,
+                    'decoder_depth': 1,
+                    'decoder_num_heads': 2,
+                    'decoder_mlp_ratio': 2,
+                }
+            )
+        elif name == 'terramind-base':
+            extra.update(
+                {
+                    'dim': 16,
+                    'depth': 1,
+                    'num_heads': 2,
+                    'mlp_ratio': 2,
+                    'vocab_size': 64,
+                }
+            )
+        elif name == 'terranova-st':
             extra.update(
                 {
                     'location_dim': 16,
