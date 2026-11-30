@@ -14,6 +14,11 @@ from torch import Tensor
 
 from .._utils import float64_device, resolve_device
 from .metrics import confusion_matrix, per_label_average_precision, regression_metrics
+from .multilabel import (
+    aggregate_multilabel_fold_aps,
+    run_multilabel_block_cv,
+    spectral_mse_path,
+)
 from .splits import random_fold_ids
 
 RIDGE_ALPHAS: tuple[float, ...] = tuple(
@@ -243,7 +248,7 @@ def _valid_feature_label_mask(
             raise ValueError(
                 f'multilabel labels must be non-empty 2D, got shape {lab_arr.shape}.'
             )
-        valid_y = np.ones(lab_arr.shape[0], dtype=np.bool_)
+        valid_y = np.isfinite(lab_arr.astype(np.float64)).all(axis=1)
     else:
         valid_y = np.array(
             [v is not None and (isinstance(v, str) or np.isfinite(v)) for v in lab_arr],
@@ -565,15 +570,9 @@ def _eval_profiles_alpha_path(
                 rb = targets[test_idx[s:e]].double() - y_mean
                 ptr.addmm_(xte_v[s:e].T, rb)
                 rr += float((rb * rb).sum().item())
-            denom = float(n_te * t_cols)
-            for ai, alpha in enumerate(alphas):
-                c = proj / (evals + alpha)[:, None]
-                mse = (
-                    float(((ptp @ c) * c).sum().item())
-                    - 2.0 * float((ptr * c).sum().item())
-                    + rr
-                ) / denom
-                scores_t[pi, ai, 0] = -mse
+            scores_t[pi, :, 0] = spectral_mse_path(
+                ptp, ptr, rr, evals, proj, alphas_t, float(n_te * t_cols)
+            )
             continue
         for a0 in range(0, n_alphas, step):
             a1 = min(a0 + step, n_alphas)
@@ -640,201 +639,6 @@ def _predict_selected(
     return pred
 
 
-def _block_moments(
-    feats: Tensor, targets: Tensor, groups: list[NDArray[np.int64]], chunk_rows: int
-) -> list[tuple[int, Tensor, Tensor, Tensor, Tensor, float]]:
-    """Accumulate exact float64 sufficient statistics per disjoint fold block."""
-    d = int(feats.shape[1])
-    t_cols = int(targets.shape[1])
-    dev = feats.device
-    stats: list[tuple[int, Tensor, Tensor, Tensor, Tensor, float]] = []
-    for grp in groups:
-        idx = torch.as_tensor(grp, dtype=torch.long, device=dev)
-        n_b = int(idx.shape[0])
-        sx = torch.zeros(d, dtype=torch.float64, device=dev)
-        sy = torch.zeros(t_cols, dtype=torch.float64, device=dev)
-        mxx = torch.zeros((d, d), dtype=torch.float64, device=dev)
-        mxy = torch.zeros((d, t_cols), dtype=torch.float64, device=dev)
-        myy = 0.0
-        for s in range(0, n_b, chunk_rows):
-            sub = idx[s : s + chunk_rows]
-            xb = feats[sub].double()
-            yb = targets[sub].double()
-            sx.add_(xb.sum(0))
-            sy.add_(yb.sum(0))
-            mxx.addmm_(xb.T, xb)
-            mxy.addmm_(xb.T, yb)
-            myy += float((yb * yb).sum().item())
-        stats.append((n_b, sx, sy, mxx, mxy, myy))
-    return stats
-
-
-def _moments_to_ridge_system(
-    stats: list[tuple[int, Tensor, Tensor, Tensor, Tensor, float]],
-    tr_blocks: list[int],
-    standardize: bool,
-) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
-    """Assemble standardized centered ``(gram, rhs, mu, ym, inv_sd)`` from block moments."""
-    ntr = sum(stats[b][0] for b in tr_blocks)
-    sx = sum((stats[b][1] for b in tr_blocks[1:]), stats[tr_blocks[0]][1].clone())
-    sy = sum((stats[b][2] for b in tr_blocks[1:]), stats[tr_blocks[0]][2].clone())
-    mxx = sum((stats[b][3] for b in tr_blocks[1:]), stats[tr_blocks[0]][3].clone())
-    mxy = sum((stats[b][4] for b in tr_blocks[1:]), stats[tr_blocks[0]][4].clone())
-    mu = sx / float(ntr)
-    ym = sy / float(ntr)
-    cxx = mxx - float(ntr) * torch.outer(mu, mu)
-    cxy = mxy - torch.outer(mu, sy)
-    if standardize:
-        sd = (cxx.diag() / float(max(1, ntr - 1))).clamp_min(0.0).sqrt()
-        inv_sd = torch.where(sd > 1e-4, 1.0 / sd.clamp_min(1e-4), torch.zeros_like(sd))
-    else:
-        inv_sd = torch.ones_like(mu)
-    gram = inv_sd[:, None] * cxx * inv_sd[None, :]
-    rhs = inv_sd[:, None] * cxy
-    return gram, rhs, mu, ym, inv_sd
-
-
-def _score_val_block_mse(
-    evals: Tensor,
-    evecs: Tensor,
-    proj: Tensor,
-    mu: Tensor,
-    ym: Tensor,
-    inv_sd: Tensor,
-    sc: Tensor | None,
-    val_stat: tuple[int, Tensor, Tensor, Tensor, Tensor, float],
-    alphas: tuple[float, ...],
-    t_cols: int,
-) -> NDArray[np.float64]:
-    """Evaluate negative validation MSE for one held-out block across *alphas*."""
-    nv, sxv, syv, mxxv, mxyv, myyv = val_stat
-    cxx_v = (
-        mxxv
-        - torch.outer(mu, sxv)
-        - torch.outer(sxv, mu)
-        + float(nv) * torch.outer(mu, mu)
-    )
-    cxy_v = (
-        mxyv
-        - torch.outer(mu, syv)
-        - torch.outer(sxv, ym)
-        + float(nv) * torch.outer(mu, ym)
-    )
-    eff = inv_sd if sc is None else inv_sd * sc
-    gvp = eff[:, None] * cxx_v * eff[None, :]
-    rvp = eff[:, None] * cxy_v
-    rr = (
-        myyv
-        - 2.0 * float((syv * ym).sum().item())
-        + float(nv) * float((ym * ym).sum().item())
-    )
-    ptp = evecs.T @ gvp @ evecs
-    ptr = evecs.T @ rvp
-    denom = float(nv * t_cols)
-    out = np.empty(len(alphas), dtype=np.float64)
-    for ai, alpha in enumerate(alphas):
-        c = proj / (evals + alpha)[:, None]
-        mse = (
-            float(((ptp @ c) * c).sum().item())
-            - 2.0 * float((ptr * c).sum().item())
-            + rr
-        ) / denom
-        out[ai] = -mse
-    return out
-
-
-def _run_multilabel_block_cv(
-    feats: Tensor,
-    targets: Tensor,
-    groups: list[NDArray[np.int64]],
-    valid_rows: NDArray[np.int64],
-    alphas: tuple[float, ...],
-    scales_t: list[Tensor | None],
-    standardize: bool,
-    oof: NDArray[np.float64] | NDArray[np.int64] | None,
-) -> list[NDArray[np.float64]]:
-    """Run 1-pass sufficient-statistics nested-CV multilabel ridge across fold blocks."""
-    d = int(feats.shape[1])
-    t_cols = int(targets.shape[1])
-    dev = feats.device
-    chunk_rows = max(1, _GRAM_CHUNK_ELEMS // max(1, d, t_cols))
-    stats = _block_moments(feats, targets, groups, chunk_rows)
-    n_blocks = len(groups)
-    n_alphas = len(alphas)
-    fold_scores_raw: list[NDArray[np.float64]] = []
-
-    best_choices: list[tuple[int, int]]
-    if len(scales_t) == 1 and n_alphas == 1:
-        best_choices = [(0, 0) for _ in range(n_blocks)]
-    else:
-        in_scores = np.zeros((n_blocks, len(scales_t), n_alphas), dtype=np.float64)
-        for a in range(n_blocks):
-            for b in range(a + 1, n_blocks):
-                tr_inner = [k for k in range(n_blocks) if k != a and k != b]
-                gram, rhs, mu, ym, inv_sd = _moments_to_ridge_system(
-                    stats, tr_inner, standardize
-                )
-                for pi, sc in enumerate(scales_t):
-                    if sc is None:
-                        gp, rp = gram, rhs
-                    else:
-                        gp = sc[:, None] * gram * sc[None, :]
-                        rp = sc[:, None] * rhs
-                    evals, evecs = torch.linalg.eigh(gp)
-                    evals = evals.clamp_min(0.0)
-                    proj = evecs.T @ rp
-                    in_scores[a, pi] += _score_val_block_mse(
-                        evals, evecs, proj, mu, ym, inv_sd, sc, stats[b], alphas, t_cols
-                    )
-                    in_scores[b, pi] += _score_val_block_mse(
-                        evals, evecs, proj, mu, ym, inv_sd, sc, stats[a], alphas, t_cols
-                    )
-        best_choices = []
-        for f in range(n_blocks):
-            flat_best = int(np.argmax(in_scores[f]))
-            best_pi, best_ai = divmod(flat_best, n_alphas)
-            if n_alphas > 1 and best_ai in (0, n_alphas - 1):
-                warnings.warn(
-                    'Ridge alpha selected at grid edge; consider widening alphas.',
-                    UserWarning,
-                    stacklevel=4,
-                )
-            best_choices.append((best_pi, best_ai))
-
-    for f in range(n_blocks):
-        tr_outer = [b for b in range(n_blocks) if b != f]
-        best_pi, best_ai = best_choices[f]
-
-        gram_o, rhs_o, mu_o, ym_o, inv_sd_o = _moments_to_ridge_system(
-            stats, tr_outer, standardize
-        )
-        sc_o = scales_t[best_pi]
-        if sc_o is None:
-            gp_o, rp_o, eff = gram_o, rhs_o, inv_sd_o
-        else:
-            gp_o = sc_o[:, None] * gram_o * sc_o[None, :]
-            rp_o = sc_o[:, None] * rhs_o
-            eff = inv_sd_o * sc_o
-        evals_o, evecs_o = torch.linalg.eigh(gp_o)
-        evals_o = evals_o.clamp_min(0.0)
-        w_std = evecs_o @ ((evecs_o.T @ rp_o) / (evals_o + alphas[best_ai])[:, None])
-        w_raw = eff[:, None] * w_std
-        bias = ym_o - mu_o @ w_raw
-
-        te_np = groups[f]
-        te_t = torch.as_tensor(te_np, dtype=torch.long, device=dev)
-        n_te = int(te_t.shape[0])
-        pred = torch.empty((n_te, t_cols), dtype=torch.float64, device=dev)
-        for s in range(0, n_te, chunk_rows):
-            e = min(s + chunk_rows, n_te)
-            torch.mm(feats[te_t[s:e]].double(), w_raw, out=pred[s:e])
-            pred[s:e].add_(bias)
-        fold_scores_raw.append(per_label_average_precision(targets[te_t], pred))
-        if oof is not None:
-            oof[valid_rows[te_np]] = pred.cpu().numpy()
-    return fold_scores_raw
-
-
 def _run_ridge_cv(
     features: NDArray[np.floating[Any]],
     labels: NDArray[Any],
@@ -890,8 +694,7 @@ def _run_ridge_cv(
         if not multi:
             targets = targets[:, None]
     elif task_type == 'multilabel':
-        y_ml = np.nan_to_num(lab_arr[valid].astype(np.float32), nan=0.0)
-        targets = torch.as_tensor(y_ml, dtype=torch.float32, device=dev)
+        targets = torch.as_tensor(lab_arr[valid], dtype=torch.float32, device=dev)
     else:
         classes, inverse = np.unique(lab_arr[valid], return_inverse=True)
         n_classes = len(classes)
@@ -923,17 +726,12 @@ def _run_ridge_cv(
         block_groups = (
             outer_groups if outer_groups is not None else [te for _, te in outer_splits]
         )
-        if len(block_groups) < 3 or any(
-            n_valid - len(g) - len(h) < feats.shape[1]
-            for i, g in enumerate(block_groups)
-            for j, h in enumerate(block_groups)
-            if i != j
-        ):
+        if len(block_groups) < 3:
             block_groups = None
 
     if block_groups is not None:
         assert oof is None or oof.dtype == np.float64
-        fold_scores_raw = _run_multilabel_block_cv(
+        fold_scores_raw = run_multilabel_block_cv(
             feats, targets, block_groups, valid_rows, alphas, scales_t, standardize, oof
         )
     else:
@@ -1027,20 +825,10 @@ def _run_ridge_cv(
                     oof[orig_te] = pred.argmax(dim=1).cpu().numpy().astype(np.int64)
 
     fold_out: list[float | NDArray[np.float64]]
+    score_out: float | NDArray[np.float64]
     if task_type == 'multilabel':
-        ap_mat = np.stack(fold_scores_raw, axis=0)
-        scored_cols = np.isfinite(ap_mat).any(axis=0)
-        score_out: float | NDArray[np.float64] = (
-            float(np.mean(np.nanmean(ap_mat[:, scored_cols], axis=0)))
-            if bool(scored_cols.any())
-            else 0.0
-        )
-        fold_out = [
-            float(np.mean(row[np.isfinite(row)]))
-            if bool(np.isfinite(row).any())
-            else 0.0
-            for row in ap_mat
-        ]
+        score_out, ml_folds = aggregate_multilabel_fold_aps(fold_scores_raw)
+        fold_out = list(ml_folds)
     elif multi:
         score_out = np.mean(np.stack(fold_scores_raw, axis=0), axis=0)
         fold_out = list(fold_scores_raw)
@@ -1131,20 +919,27 @@ def linear_probe_score(
 ):
     """Evaluate frozen features with a nested-CV closed-form ridge linear probe.
 
-    Solves ridge regression (for regression targets) or one-hot ridge (for
-    classification) in ``float64`` with an unpenalized intercept via a single
-    Gram eigendecomposition per fold, matching
+    Solves ridge regression (for regression targets), one-hot ridge (for
+    classification), or joint multi-output ridge (for multi-label binary targets)
+    in ``float64`` with an unpenalized intercept via a single Gram
+    eigendecomposition per fold, matching
     ``sklearn.linear_model.Ridge(fit_intercept=True)``. Supports single-target
-    ``(N,)`` and batched multi-target ``(N, T)`` regression labels.
+    ``(N,)`` and batched multi-target ``(N, T)`` regression labels, as well as
+    ``(N, T)`` binary multi-label matrices scored by species-first mean Average
+    Precision (mAP; returning ``NaN`` if no column meets the positive-count
+    threshold).
 
     Split precedence: ``test_mask`` > ``fold_assign`` > random folds. When
-    ``fold_assign`` has at least 3 nonempty groups, inner penalty selection uses
-    leave-one-group-out CV over the remaining outer groups.
+    ``fold_assign`` has at least 3 nonempty groups (or for multi-label k-fold
+    splits with ``k >= 3`` and no ``fold_features``), inner penalty selection
+    uses leave-one-group-out CV over the remaining outer groups.
 
     Args:
         features: Two-dimensional feature matrix of shape ``(N, D)``.
-        labels: Target array of shape ``(N,)`` or ``(N, T)`` (multi-target regression).
-        task_type: Either ``'regression'`` (R^2) or ``'classification'`` (accuracy).
+        labels: Target array of shape ``(N,)`` (regression or classification) or
+            ``(N, T)`` (multi-target regression or finite binary multi-label).
+        task_type: ``'regression'`` (:math:`R^2`), ``'classification'`` (accuracy),
+            or ``'multilabel'`` (species-first mAP).
         folds: Number of CV folds.
         seed: Random seed for fold partitioning.
         device: PyTorch device string or object.
@@ -1161,7 +956,10 @@ def linear_probe_score(
             (or lists of dicts for multi-target regression).
         fold_features: Optional callable mapping outer training row indices to a
             replacement ``(N, D')`` feature matrix (e.g. inductive fold-fit PCA).
-        return_oof: Whether to also return out-of-fold predictions aligned to *features*.
+        return_oof: Whether to also return out-of-fold predictions aligned to
+            *features* (``float64`` scores of shape ``(N, T)`` for multi-label,
+            ``float64`` predictions for regression, ``int64`` class indices for
+            classification).
 
     Returns:
         ``(mean_score, fold_scores)`` or ``(mean_score, fold_scores, oof_preds)``
@@ -1279,8 +1077,10 @@ def chunked_probe_score(
 
     Args:
         features: Two-dimensional feature matrix of shape ``(N, D)``.
-        labels: Target array of shape ``(N,)`` or ``(N, T)`` (multi-target regression).
-        task_type: Either ``'regression'`` (R^2) or ``'classification'`` (accuracy).
+        labels: Target array of shape ``(N,)`` (regression or classification) or
+            ``(N, T)`` (multi-target regression or finite binary multi-label).
+        task_type: ``'regression'`` (:math:`R^2`), ``'classification'`` (accuracy),
+            or ``'multilabel'`` (species-first mAP; ``NaN`` if unscorable).
         folds: Number of CV folds.
         seed: Random seed for fold partitioning.
         device: PyTorch device string or object.
@@ -1293,7 +1093,9 @@ def chunked_probe_score(
         confusions: Optional list populated with per-fold confusion matrices.
         reg_metrics: Optional list populated with per-fold regression metric dicts
             (or lists of dicts for multi-target regression).
-        return_oof: Whether to also return out-of-fold predictions.
+        return_oof: Whether to also return out-of-fold predictions (``float64``
+            scores of shape ``(N, T)`` for multi-label, ``float64`` predictions for
+            regression, ``int64`` class indices for classification).
 
     Returns:
         ``(mean_score, fold_scores)`` or ``(mean_score, fold_scores, oof_preds)``

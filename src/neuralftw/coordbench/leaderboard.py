@@ -5,6 +5,7 @@
 
 import os
 
+import numpy as np
 import pandas as pd
 
 from .._types import Path
@@ -141,7 +142,7 @@ def bench_scores(
                 raise ValueError(
                     f'Missing classification metric column {cls_metric!r}.'
                 )
-            alt_vals = copied.loc[is_cls, cls_metric]
+            alt_vals = pd.to_numeric(copied.loc[is_cls, cls_metric], errors='coerce')
             copied.loc[is_cls, 'metric_value'] = alt_vals.where(
                 alt_vals.notna(), copied.loc[is_cls, 'metric_value']
             )
@@ -153,16 +154,19 @@ def bench_scores(
     elif is_r2.any():
         if reg_metric not in copied.columns:
             raise ValueError(f'Missing regression metric column {reg_metric!r}.')
-        alt_reg = copied.loc[is_r2, reg_metric]
+        alt_reg = pd.to_numeric(copied.loc[is_r2, reg_metric], errors='coerce')
         copied.loc[is_r2, 'metric_value'] = alt_reg.where(
             alt_reg.notna(), copied.loc[is_r2, 'metric_value']
         )
+    copied = copied[np.isfinite(pd.to_numeric(copied['metric_value'], errors='coerce'))]
     scores = copied.groupby(['model_name', 'dataset'], as_index=False).agg(
         score=('metric_value', 'mean')
     )
     scores['family'] = scores['dataset'].map(family_of)
     if reg_metric == 'nmae':
-        reg_datasets = set(copied.loc[is_r2, 'dataset'].unique())
+        reg_datasets = set(
+            copied.loc[copied['metric_name'] == 'r2', 'dataset'].unique()
+        )
         scores['lower_is_better'] = scores['dataset'].isin(reg_datasets)
     return scores
 

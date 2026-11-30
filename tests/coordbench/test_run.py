@@ -699,19 +699,42 @@ class TestRunCoordBench:
         assert res[0].method == 'linear'
         assert res[0].metric_value > 0.5
 
-        # Urban-rural stratified multilabel branch
+        # Urban-rural stratified multilabel branch: must match per-fold species-first mAP
+        # with non-degenerate fold dispersion CI
         cities_path = tmp_path / 'cities.parquet'
         pd.DataFrame(
-            {'lat': [lat[0]], 'lon': [lon[0]], 'population': [100_000]}
+            {'lat': [10.0], 'lon': [10.0], 'population': [100_000]}
         ).to_parquet(cities_path, index=False)
-        # Place half near city[0] and half far away
-        lat_ur = np.concatenate([np.full(30, lat[0]), np.full(30, -lat[0])])
-        lon_ur = np.concatenate([np.full(30, lon[0]), np.full(30, -lon[0])])
+        n_ur = 180
+        lat_ur = np.concatenate(
+            [
+                10.0 + rng.uniform(-0.02, 0.02, size=90),
+                -30.0 + rng.uniform(-2.0, 2.0, size=90),
+            ]
+        )
+        lon_ur = np.concatenate(
+            [
+                10.0 + rng.uniform(-0.02, 0.02, size=90),
+                -40.0 + rng.uniform(-2.0, 2.0, size=90),
+            ]
+        )
+        y_ur = np.column_stack(
+            [
+                (lat_ur > np.median(lat_ur[:90]) - 0.005).astype(np.float32),
+                (lon_ur > np.median(lon_ur[90:])).astype(np.float32),
+            ]
+        )
+        # Ensure both strata have >= 5 positives per fold in both species
+        y_ur[:90, 0] = (rng.random(90) < 0.5).astype(np.float32)
+        y_ur[90:, 0] = (rng.random(90) < 0.5).astype(np.float32)
+        y_ur[:90, 1] = (lat_ur[:90] > 10.0).astype(np.float32)
+        y_ur[90:, 1] = (lon_ur[90:] > -40.0).astype(np.float32)
+
         bench_ur = CoordBenchmark(
             name='sinr-iucn',
             lat=lat_ur,
             lon=lon_ur,
-            tasks={'mean_ap': y},
+            tasks={'mean_ap': y_ur},
             task_type='multilabel',
         )
         cfg_ur = CoordConfig(
@@ -720,7 +743,7 @@ class TestRunCoordBench:
             evaluation=CoordEvaluationConfig(
                 methods=('linear',),
                 split='urban_rural_stratified',
-                folds=2,
+                folds=3,
                 cities_path=str(cities_path),
             ),
             output=CoordOutputConfig(
@@ -729,5 +752,95 @@ class TestRunCoordBench:
         )
         res_ur = run_coordbench(cfg_ur, encoder=enc, benchmarks=[bench_ur])
         assert len(res_ur) == 2
-        assert {r.split for r in res_ur} == {'urban_stratified', 'rural_stratified'}
-        assert all(r.metric_name == 'map' for r in res_ur)
+        by_split = {r.split: r for r in res_ur}
+        assert set(by_split) == {'urban_stratified', 'rural_stratified'}
+
+        # Independently compute per-fold species-first mAP on the exact same OOF predictions
+        from neuralftw.probes.linear import linear_probe_score
+        from neuralftw.probes.metrics import per_label_average_precision
+        from neuralftw.probes.multilabel import aggregate_multilabel_fold_aps
+        from neuralftw.probes.splits import random_fold_ids
+
+        feats_ur = enc.encode(lon_ur, lat_ur)
+        _, _, oof_ur = linear_probe_score(
+            feats_ur, y_ur, task_type='multilabel', folds=3, seed=0, return_oof=True
+        )
+        fids = random_fold_ids(n_ur, folds=3, seed=0)
+        urban_mask = np.arange(n_ur) < 90
+        for sp_label, smask in (
+            ('urban_stratified', urban_mask),
+            ('rural_stratified', ~urban_mask),
+        ):
+            fold_aps = [
+                per_label_average_precision(
+                    y_ur[(fids == f) & smask], oof_ur[(fids == f) & smask]
+                )
+                for f in range(3)
+            ]
+            exp_score, exp_folds = aggregate_multilabel_fold_aps(fold_aps)
+            exp_std = float(np.std(exp_folds))
+            row = by_split[sp_label]
+            assert row.metric_name == 'map'
+            assert row.metric_value == pytest.approx(exp_score)
+            assert row.ci_lower == pytest.approx(exp_score - exp_std)
+            assert row.ci_upper == pytest.approx(exp_score + exp_std)
+            assert row.n_folds == 3
+            assert row.ci_lower < row.ci_upper
+
+        # Unscorable multilabel benchmark (0 positives) skips NaN rows across all splits
+        bench_zero = CoordBenchmark(
+            name='sinr-iucn',
+            lat=lat_ur,
+            lon=lon_ur,
+            tasks={'mean_ap': np.zeros_like(y_ur)},
+            task_type='multilabel',
+        )
+        for sp_mode in ('random', 'urban_rural_stratified', 'urban_rural_holdout'):
+            cfg_z = CoordConfig(
+                model=CoordModelConfig(name='xyz'),
+                datasets=('sinr-iucn',),
+                evaluation=CoordEvaluationConfig(
+                    methods=('linear',),
+                    split=sp_mode,
+                    folds=2,
+                    cities_path=str(cities_path),
+                ),
+                output=CoordOutputConfig(
+                    file=str(tmp_path / f'zero_{sp_mode}.csv'), resume=False
+                ),
+            )
+            assert run_coordbench(cfg_z, encoder=enc, benchmarks=[bench_zero]) == []
+
+        # Also cover empty-fold stratum branch and _score_bounds NaN handling
+        from neuralftw.coordbench.run import _score_bounds
+
+        lo_nan, hi_nan = _score_bounds(float('nan'), [float('nan')])
+        assert np.isnan(lo_nan)
+        assert np.isnan(hi_nan)
+        assert _score_bounds(0.5, [0.4, float('nan'), 0.6]) == pytest.approx((0.4, 0.6))
+
+        # Tiny urban stratum with 20 points and folds=25 guarantees an empty fold in stratum
+        lat_empty = np.concatenate([np.full(20, 10.0), np.full(40, -30.0)])
+        lon_empty = np.concatenate([np.full(20, 10.0), np.full(40, -40.0)])
+        y_empty = np.zeros((60, 2), dtype=np.float32)
+        bench_empty = CoordBenchmark(
+            name='sinr-iucn',
+            lat=lat_empty,
+            lon=lon_empty,
+            tasks={'mean_ap': y_empty},
+            task_type='multilabel',
+        )
+        cfg_empty = CoordConfig(
+            model=CoordModelConfig(name='xyz'),
+            datasets=('sinr-iucn',),
+            evaluation=CoordEvaluationConfig(
+                methods=('linear',),
+                split='urban_rural_stratified',
+                folds=25,
+                cities_path=str(cities_path),
+            ),
+            output=CoordOutputConfig(
+                file=str(tmp_path / 'empty_fold_ur.csv'), resume=False
+            ),
+        )
+        assert run_coordbench(cfg_empty, encoder=enc, benchmarks=[bench_empty]) == []

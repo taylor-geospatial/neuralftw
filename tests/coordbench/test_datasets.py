@@ -619,6 +619,11 @@ class TestLoadBenchmarks:
 
         species_single = load_benchmarks('sinr-iucn', root=tmp_path)
         assert [b.name for b in species_single] == ['sinr-iucn']
+        # NaN in sp_1 row 2 is converted once on load to 0.0 (absence)
+        assert species_single[0].tasks['mean_ap'][2, 0] == 0.0
+
+        dm_single = load_benchmarks('dm-aster_ged', root=tmp_path)
+        assert [b.name for b in dm_single] == ['dm-aster_ged']
 
         official_benches = load_benchmarks('official', root=tmp_path)
         assert len(official_benches) == 52

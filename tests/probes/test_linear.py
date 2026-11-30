@@ -602,11 +602,13 @@ class TestChunkedProbeScore:
         w = rng.standard_normal((12, 4))
         logits = x @ w
         y = (logits > np.percentile(logits, 70, axis=0)).astype(np.float32)
-        y[0, 0] = np.nan
 
+        # Rows with NaN labels are dropped (not silently converted to 0)
+        y_with_nan = y.copy()
+        y_with_nan[0, 0] = np.nan
         score, folds, oof = linear_probe_score(
             x,
-            y,
+            y_with_nan,
             task_type='multilabel',
             folds=5,
             seed=0,
@@ -617,7 +619,8 @@ class TestChunkedProbeScore:
         assert len(folds) == 5
         assert score > 0.7
         assert oof.shape == (100, 4)
-        assert np.isfinite(oof).all()
+        assert np.isnan(oof[0]).all()
+        assert np.isfinite(oof[1:]).all()
 
         cp_score, cp_folds = chunked_probe_score(
             x,
@@ -636,7 +639,7 @@ class TestChunkedProbeScore:
         with pytest.raises(ValueError, match='multilabel labels must be non-empty 2D'):
             linear_probe_score(x, y[:, 0], task_type='multilabel')
 
-        # All-zero labels -> zero eligible species columns (exercises fallback path)
+        # All-zero labels -> NaN overall and per-fold scores
         z_score, z_folds = linear_probe_score(
             x[:20],
             np.zeros((20, 2), dtype=np.float32),
@@ -645,8 +648,8 @@ class TestChunkedProbeScore:
             seed=0,
             alphas=(1.0,),
         )
-        assert z_score == 0.0
-        assert z_folds == [0.0, 0.0]
+        assert np.isnan(z_score)
+        assert all(np.isnan(f) for f in z_folds)
 
         # Cover 1-pass block CV branches: standardize=False, single alpha, interior alpha
         s_nostd, _ = linear_probe_score(
@@ -685,3 +688,93 @@ class TestChunkedProbeScore:
         assert len(tm_folds) == 1
         assert tm_score > 0.7
         assert np.isfinite(tm_oof[tmask]).all()
+
+    def test_multilabel_same_protocol_below_and_above_n_inner_cutoff(self) -> None:
+        rng = np.random.default_rng(13)
+        n = 50  # 5 folds -> inner training size = 30
+        x_small = rng.standard_normal((n, 10)).astype(np.float32)
+        w = rng.standard_normal((10, 3))
+        logits = x_small @ w
+        y = (logits > np.percentile(logits, 50, axis=0)).astype(np.float32)
+
+        # Pad with 35 constant columns so D = 45 > 30; standardization zeroes them,
+        # so identical inner-CV protocol must yield identical score and OOF preds.
+        x_padded = np.hstack([x_small, np.zeros((n, 35), dtype=np.float32)])
+        s_small, f_small, oof_small = linear_probe_score(
+            x_small,
+            y,
+            task_type='multilabel',
+            folds=5,
+            seed=0,
+            alphas=(0.01, 1.0, 100.0),
+            return_oof=True,
+        )
+        s_pad, f_pad, oof_pad = linear_probe_score(
+            x_padded,
+            y,
+            task_type='multilabel',
+            folds=5,
+            seed=0,
+            alphas=(0.01, 1.0, 100.0),
+            return_oof=True,
+        )
+        assert s_pad == pytest.approx(s_small, rel=1e-12, abs=1e-12)
+        assert f_pad == pytest.approx(f_small, rel=1e-12, abs=1e-12)
+        np.testing.assert_allclose(oof_pad, oof_small, rtol=1e-10, atol=1e-10)
+
+        # Also verify non-trivial high-D (D=45 > inner N=30) matches centered fallback
+        x_wide = rng.standard_normal((n, 45)).astype(np.float32)
+        fa = np.arange(n, dtype=np.int64) % 5
+        s_blk, _, oof_blk = linear_probe_score(
+            x_wide,
+            y,
+            task_type='multilabel',
+            fold_assign=fa,
+            alphas=(0.1, 1.0, 10.0),
+            return_oof=True,
+        )
+        s_ref, _, oof_ref = linear_probe_score(
+            x_wide,
+            y,
+            task_type='multilabel',
+            fold_assign=fa,
+            alphas=(0.1, 1.0, 10.0),
+            fold_features=lambda _tr: x_wide,
+            return_oof=True,
+        )
+        assert s_blk == pytest.approx(s_ref, rel=1e-9, abs=1e-9)
+        np.testing.assert_allclose(oof_blk, oof_ref, rtol=1e-7, atol=1e-7)
+
+    def test_multilabel_block_solver_large_offset_matches_centered_fallback(
+        self,
+    ) -> None:
+        rng = np.random.default_rng(21)
+        n, d = 100, 12
+        base = rng.standard_normal((n, d))
+        x_shift = (1e3 + 1e-2 * base).astype(np.float32)
+        w = rng.standard_normal((d, 3))
+        logits = base @ w
+        y = (logits > np.percentile(logits, 65, axis=0)).astype(np.float32)
+        fa = np.arange(n, dtype=np.int64) % 5
+
+        s_blk, f_blk, oof_blk = linear_probe_score(
+            x_shift,
+            y,
+            task_type='multilabel',
+            fold_assign=fa,
+            alphas=(0.1, 1.0, 10.0),
+            return_oof=True,
+        )
+        s_ref, f_ref, oof_ref = linear_probe_score(
+            x_shift,
+            y,
+            task_type='multilabel',
+            fold_assign=fa,
+            alphas=(0.1, 1.0, 10.0),
+            fold_features=lambda _tr: x_shift,
+            return_oof=True,
+        )
+        assert s_blk > 0.7
+        assert s_blk == pytest.approx(s_ref, rel=1e-9, abs=1e-9)
+        assert f_blk == pytest.approx(f_ref, rel=1e-9, abs=1e-9)
+        np.testing.assert_allclose(oof_blk, oof_ref, rtol=1e-5, atol=1e-5)

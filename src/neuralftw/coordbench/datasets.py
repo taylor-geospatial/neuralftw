@@ -5,7 +5,7 @@
 
 import os
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 
 import numpy as np
 import pandas as pd
@@ -73,13 +73,16 @@ class CoordBenchmark:
             name: Unique benchmark identifier (e.g. ``'sustainbench-asset'``).
             lat: Latitudes in degrees, shape ``(N,)``.
             lon: Longitudes in degrees, shape ``(N,)``.
-            tasks: Mapping of task name to label array, each shape ``(N,)``.
-            task_type: Either ``'regression'`` or ``'classification'``.
+            tasks: Mapping of task name to label array of shape ``(N,)`` (regression
+                or classification) or ``(N, T)`` (finite binary multi-label targets).
+            task_type: One of ``'regression'``, ``'classification'``, or
+                ``'multilabel'``.
             year: Optional per-point calendar year array, shape ``(N,)``.
             test_mask: Optional boolean held-out test mask for official splits.
 
         Raises:
-            ValueError: If *task_type* is not ``'regression'`` or ``'classification'``.
+            ValueError: If *task_type* is not ``'regression'``, ``'classification'``,
+                or ``'multilabel'``.
         """
         if task_type not in _VALID_TASK_TYPES:
             raise ValueError(
@@ -157,8 +160,21 @@ def _first_col(df: pd.DataFrame, *names: str) -> str | None:
     return next((name for name in names if name in df.columns), None)
 
 
+def _filter_by_names(
+    benches: list[CoordBenchmark], names: Collection[str] | None
+) -> list[CoordBenchmark]:
+    """Filter *benches* to *names* when a non-empty subset is requested."""
+    if not names:
+        return benches
+    return [b for b in benches if b.name in names]
+
+
 def load_pdfm(
-    *, root: Path | None = None, repo_id: str | None = None, split: str | None = None
+    *,
+    root: Path | None = None,
+    repo_id: str | None = None,
+    split: str | None = None,
+    names: Collection[str] | None = None,
 ) -> list[CoordBenchmark]:
     """Load PDFM CONUS-27 US ZIP-level regression tasks.
 
@@ -167,6 +183,7 @@ def load_pdfm(
         repo_id: Optional Hugging Face dataset repo id.
         split: Optional official PDFM split (``'imputation'``, ``'superresolution'``,
             or ``'extrapolation'``).
+        names: Optional subset of benchmark names to retain.
 
     Returns:
         Single-element list containing the PDFM benchmark.
@@ -190,25 +207,32 @@ def load_pdfm(
             raise ValueError(f'PDFM split column {split_col!r} not found in table.')
         test_mask = (df[split_col].astype(str) == 'test').to_numpy()
         name = f'pdfm-conus27-{split}'
-    return [
-        CoordBenchmark(
-            name=name,
-            lat=df[lat_col].to_numpy(np.float64),
-            lon=df[lon_col].to_numpy(np.float64),
-            tasks={c: df[c].to_numpy(np.float64) for c in task_cols},
-            test_mask=test_mask,
-        )
-    ]
+    return _filter_by_names(
+        [
+            CoordBenchmark(
+                name=name,
+                lat=df[lat_col].to_numpy(np.float64),
+                lon=df[lon_col].to_numpy(np.float64),
+                tasks={c: df[c].to_numpy(np.float64) for c in task_cols},
+                test_mask=test_mask,
+            )
+        ],
+        names,
+    )
 
 
 def load_air_temp(
-    *, root: Path | None = None, repo_id: str | None = None
+    *,
+    root: Path | None = None,
+    repo_id: str | None = None,
+    names: Collection[str] | None = None,
 ) -> list[CoordBenchmark]:
     """Load SatCLIP global air temperature station regression benchmark.
 
     Args:
         root: Optional local CoordBench directory.
         repo_id: Optional Hugging Face dataset repo id.
+        names: Optional subset of benchmark names to retain.
 
     Returns:
         Single-element list containing ``'satclip-air-temp'``.
@@ -220,42 +244,55 @@ def load_air_temp(
         k for k in cols if k.startswith('mean')
     ]
     temp_col = cols[temp_keys[0]]
-    return [
-        CoordBenchmark(
-            name='satclip-air-temp',
-            lat=df[lat_col].to_numpy(np.float64),
-            lon=df[lon_col].to_numpy(np.float64),
-            tasks={'air_temperature': df[temp_col].to_numpy(np.float64)},
-        )
-    ]
+    return _filter_by_names(
+        [
+            CoordBenchmark(
+                name='satclip-air-temp',
+                lat=df[lat_col].to_numpy(np.float64),
+                lon=df[lon_col].to_numpy(np.float64),
+                tasks={'air_temperature': df[temp_col].to_numpy(np.float64)},
+            )
+        ],
+        names,
+    )
 
 
 def load_california_housing(
-    *, root: Path | None = None, repo_id: str | None = None
+    *,
+    root: Path | None = None,
+    repo_id: str | None = None,
+    names: Collection[str] | None = None,
 ) -> list[CoordBenchmark]:
     """Load California housing median house value regression benchmark.
 
     Args:
         root: Optional local CoordBench directory.
         repo_id: Optional Hugging Face dataset repo id.
+        names: Optional subset of benchmark names to retain.
 
     Returns:
         Single-element list containing ``'california-housing'``.
     """
     df = load_config('california_housing', root=root, repo_id=repo_id)
     lon_col, lat_col = _lonlat_cols(df)
-    return [
-        CoordBenchmark(
-            name='california-housing',
-            lat=df[lat_col].to_numpy(np.float64),
-            lon=df[lon_col].to_numpy(np.float64),
-            tasks={'median_house_value': df['MedHouseVal'].to_numpy(np.float64)},
-        )
-    ]
+    return _filter_by_names(
+        [
+            CoordBenchmark(
+                name='california-housing',
+                lat=df[lat_col].to_numpy(np.float64),
+                lon=df[lon_col].to_numpy(np.float64),
+                tasks={'median_house_value': df['MedHouseVal'].to_numpy(np.float64)},
+            )
+        ],
+        names,
+    )
 
 
 def load_satclip(
-    *, root: Path | None = None, repo_id: str | None = None
+    *,
+    root: Path | None = None,
+    repo_id: str | None = None,
+    names: Collection[str] | None = None,
 ) -> list[CoordBenchmark]:
     """Load SatCLIP's five downstream classification and regression benchmarks.
 
@@ -264,6 +301,7 @@ def load_satclip(
     Args:
         root: Optional local CoordBench directory.
         repo_id: Optional Hugging Face dataset repo id.
+        names: Optional subset of benchmark names to retain.
 
     Returns:
         List of five SatCLIP benchmarks.
@@ -321,17 +359,21 @@ def load_satclip(
             tasks={'elevation': elev['elevation'].to_numpy(np.float64)},
         )
     )
-    return out
+    return _filter_by_names(out, names)
 
 
 def load_sustainbench(
-    *, root: Path | None = None, repo_id: str | None = None
+    *,
+    root: Path | None = None,
+    repo_id: str | None = None,
+    names: Collection[str] | None = None,
 ) -> list[CoordBenchmark]:
     """Load six SustainBench DHS socioeconomic regressions with official test masks.
 
     Args:
         root: Optional local CoordBench directory.
         repo_id: Optional Hugging Face dataset repo id.
+        names: Optional subset of benchmark names to retain.
 
     Returns:
         List of six SustainBench benchmarks.
@@ -351,11 +393,14 @@ def load_sustainbench(
                 test_mask=is_test[mask.to_numpy()],
             )
         )
-    return out
+    return _filter_by_names(out, names)
 
 
 def load_better_together(
-    *, root: Path | None = None, repo_id: str | None = None
+    *,
+    root: Path | None = None,
+    repo_id: str | None = None,
+    names: Collection[str] | None = None,
 ) -> list[CoordBenchmark]:
     """Load six Better Together coordinate benchmarks.
 
@@ -365,6 +410,7 @@ def load_better_together(
     Args:
         root: Optional local CoordBench directory.
         repo_id: Optional Hugging Face dataset repo id.
+        names: Optional subset of benchmark names to retain.
 
     Returns:
         List of six Better Together benchmarks.
@@ -446,17 +492,21 @@ def load_better_together(
             tasks={'maxdist_road': hf['maxdist_road'].to_numpy(np.float64)},
         )
     )
-    return out
+    return _filter_by_names(out, names)
 
 
 def load_cdc_places(
-    *, root: Path | None = None, repo_id: str | None = None
+    *,
+    root: Path | None = None,
+    repo_id: str | None = None,
+    names: Collection[str] | None = None,
 ) -> list[CoordBenchmark]:
     """Load CDC PLACES ZCTA health and behavior prevalence regressions.
 
     Args:
         root: Optional local CoordBench directory.
         repo_id: Optional Hugging Face dataset repo id.
+        names: Optional subset of benchmark names to retain.
 
     Returns:
         List of up to twelve CDC PLACES benchmarks.
@@ -482,11 +532,14 @@ def load_cdc_places(
                 tasks={col: sub[col].to_numpy(np.float64)},
             )
         )
-    return out
+    return _filter_by_names(out, names)
 
 
 def load_usavars(
-    *, root: Path | None = None, repo_id: str | None = None
+    *,
+    root: Path | None = None,
+    repo_id: str | None = None,
+    names: Collection[str] | None = None,
 ) -> list[CoordBenchmark]:
     """Load seven MOSAIKS/USAVars regression benchmarks.
 
@@ -496,6 +549,7 @@ def load_usavars(
     Args:
         root: Optional local CoordBench directory.
         repo_id: Optional Hugging Face dataset repo id.
+        names: Optional subset of benchmark names to retain.
 
     Returns:
         List of USAVars benchmarks.
@@ -562,58 +616,72 @@ def load_usavars(
                 name=f'mosaiks-{label}', lat=lat_a, lon=lon_a, tasks={label: val_a}
             )
         )
-    return out
+    return _filter_by_names(out, names)
 
 
 def load_country(
-    *, root: Path | None = None, repo_id: str | None = None
+    *,
+    root: Path | None = None,
+    repo_id: str | None = None,
+    names: Collection[str] | None = None,
 ) -> list[CoordBenchmark]:
     """Load global Natural Earth admin-0 country classification benchmark.
 
     Args:
         root: Optional local CoordBench directory.
         repo_id: Optional Hugging Face dataset repo id.
+        names: Optional subset of benchmark names to retain.
 
     Returns:
         Single-element list containing ``'country'``.
     """
     df = load_config('country', root=root, repo_id=repo_id)
-    return [
-        CoordBenchmark(
-            name='country',
-            lat=df['lat'].to_numpy(np.float64),
-            lon=df['lon'].to_numpy(np.float64),
-            tasks={'country': df['country'].to_numpy()},
-            task_type='classification',
-        )
-    ]
+    return _filter_by_names(
+        [
+            CoordBenchmark(
+                name='country',
+                lat=df['lat'].to_numpy(np.float64),
+                lon=df['lon'].to_numpy(np.float64),
+                tasks={'country': df['country'].to_numpy()},
+                task_type='classification',
+            )
+        ],
+        names,
+    )
 
 
 def load_ecoregions(
-    *, root: Path | None = None, repo_id: str | None = None
+    *,
+    root: Path | None = None,
+    repo_id: str | None = None,
+    names: Collection[str] | None = None,
 ) -> list[CoordBenchmark]:
     """Load global RESOLVE Ecoregions2017 biome and ecoregion classification benchmark.
 
     Args:
         root: Optional local CoordBench directory.
         repo_id: Optional Hugging Face dataset repo id.
+        names: Optional subset of benchmark names to retain.
 
     Returns:
         Single-element list containing ``'ecoregions'``.
     """
     df = load_config('ecoregions', root=root, repo_id=repo_id)
-    return [
-        CoordBenchmark(
-            name='ecoregions',
-            lat=df['lat'].to_numpy(np.float64),
-            lon=df['lon'].to_numpy(np.float64),
-            tasks={
-                'biome': df['biome'].to_numpy(),
-                'ecoregion': df['ecoregion'].to_numpy(),
-            },
-            task_type='classification',
-        )
-    ]
+    return _filter_by_names(
+        [
+            CoordBenchmark(
+                name='ecoregions',
+                lat=df['lat'].to_numpy(np.float64),
+                lon=df['lon'].to_numpy(np.float64),
+                tasks={
+                    'biome': df['biome'].to_numpy(),
+                    'ecoregion': df['ecoregion'].to_numpy(),
+                },
+                task_type='classification',
+            )
+        ],
+        names,
+    )
 
 
 def load_worldclim(
@@ -622,6 +690,7 @@ def load_worldclim(
     repo_id: str | None = None,
     max_points: int = 20000,
     seed: int = 0,
+    names: Collection[str] | None = None,
 ) -> list[CoordBenchmark]:
     """Load WorldClim v2.1 bio1 (temperature) and bio12 (precipitation) regressions.
 
@@ -633,6 +702,7 @@ def load_worldclim(
         repo_id: Optional Hugging Face dataset repo id.
         max_points: Maximum number of rows to retain.
         seed: Random state used for deterministic subsampling.
+        names: Optional subset of benchmark names to retain.
 
     Returns:
         List of WorldClim benchmarks present in the table.
@@ -640,16 +710,19 @@ def load_worldclim(
     df = load_config('worldclim_bio', root=root, repo_id=repo_id)
     if len(df) > max_points:
         df = df.sample(n=max_points, random_state=seed)
-    return [
-        CoordBenchmark(
-            name=f'worldclim-bio{v}',
-            lat=df['lat'].to_numpy(np.float64),
-            lon=df['lon'].to_numpy(np.float64),
-            tasks={f'bio{v}': df[f'bio{v}'].to_numpy(np.float64)},
-        )
-        for v in (1, 12)
-        if f'bio{v}' in df.columns
-    ]
+    return _filter_by_names(
+        [
+            CoordBenchmark(
+                name=f'worldclim-bio{v}',
+                lat=df['lat'].to_numpy(np.float64),
+                lon=df['lon'].to_numpy(np.float64),
+                tasks={f'bio{v}': df[f'bio{v}'].to_numpy(np.float64)},
+            )
+            for v in (1, 12)
+            if f'bio{v}' in df.columns
+        ],
+        names,
+    )
 
 
 def load_soilgrids(
@@ -658,6 +731,7 @@ def load_soilgrids(
     repo_id: str | None = None,
     max_points: int = 6000,
     seed: int = 0,
+    names: Collection[str] | None = None,
 ) -> list[CoordBenchmark]:
     """Load ISRIC SoilGrids v2 soil organic carbon and pH regressions.
 
@@ -669,6 +743,7 @@ def load_soilgrids(
         repo_id: Optional Hugging Face dataset repo id.
         max_points: Maximum number of rows to retain.
         seed: Random state used for deterministic subsampling.
+        names: Optional subset of benchmark names to retain.
 
     Returns:
         List of SoilGrids benchmarks present in the table.
@@ -676,20 +751,26 @@ def load_soilgrids(
     df = load_config('soilgrids', root=root, repo_id=repo_id)
     if len(df) > max_points:
         df = df.sample(n=max_points, random_state=seed)
-    return [
-        CoordBenchmark(
-            name=f'soilgrids-{prop}',
-            lat=df['lat'].to_numpy(np.float64),
-            lon=df['lon'].to_numpy(np.float64),
-            tasks={prop: df[prop].to_numpy(np.float64)},
-        )
-        for prop in ('soc', 'phh2o')
-        if prop in df.columns
-    ]
+    return _filter_by_names(
+        [
+            CoordBenchmark(
+                name=f'soilgrids-{prop}',
+                lat=df['lat'].to_numpy(np.float64),
+                lon=df['lon'].to_numpy(np.float64),
+                tasks={prop: df[prop].to_numpy(np.float64)},
+            )
+            for prop in ('soc', 'phh2o')
+            if prop in df.columns
+        ],
+        names,
+    )
 
 
 def load_deepmind(
-    *, root: Path | None = None, repo_id: str | None = None
+    *,
+    root: Path | None = None,
+    repo_id: str | None = None,
+    names: Collection[str] | None = None,
 ) -> list[CoordBenchmark]:
     """Load DeepMind/AlphaEarth geospatial evaluation benchmarks.
 
@@ -700,12 +781,18 @@ def load_deepmind(
     Args:
         root: Optional local CoordBench directory.
         repo_id: Optional Hugging Face dataset repo id.
+        names: Optional subset of benchmark names to load.
 
     Returns:
         List of DeepMind geospatial evaluation benchmarks.
     """
+    selected = (
+        tuple(DEEPMIND_EVAL_CONFIGS)
+        if not names
+        else tuple(s for s in DEEPMIND_EVAL_CONFIGS if f'dm-{s}' in names)
+    )
     out: list[CoordBenchmark] = []
-    for stem in DEEPMIND_EVAL_CONFIGS:
+    for stem in selected:
         df = load_config(f'dm_{stem}', root=root, repo_id=repo_id)
         if 'label' not in df.columns:
             continue
@@ -738,13 +825,16 @@ def load_species(
     *,
     root: Path | None = None,
     repo_id: str | None = None,
-    names: Sequence[str] | None = None,
+    names: Collection[str] | None = None,
 ) -> list[CoordBenchmark]:
     """Load multi-label species distribution benchmarks (SINR IUCN, eBird S&T, GLC24 PA).
 
-    Each benchmark stores its ``(N, S)`` binary species presence matrix under the
-    single ``'mean_ap'`` multi-label task so linear/chunked probes perform one
-    joint multi-output ridge solve per fold scored by mean Average Precision.
+    Each benchmark stores its ``(N, S)`` finite binary species presence matrix under
+    the single ``'mean_ap'`` multi-label task so linear/chunked probes perform one
+    joint multi-output ridge solve per fold scored by species-first mean Average
+    Precision. In ``sinr-snt``, ``NaN`` entries denote locations outside a species'
+    evaluation candidate set; matching the SINR/MIND joint multi-output ridge
+    protocol, they are converted once here to absence (``0.0``).
 
     Args:
         root: Optional local CoordBench directory.
@@ -757,7 +847,7 @@ def load_species(
     """
     selected = (
         tuple(SPECIES_BENCHMARKS)
-        if names is None
+        if not names
         else tuple(n for n in SPECIES_BENCHMARKS if n in names)
     )
     out: list[CoordBenchmark] = []
@@ -865,19 +955,9 @@ def load_benchmarks(
             families_to_load.append(family)
 
     out: list[CoordBenchmark] = []
-    seen: set[str] = set()
     for family in families_to_load:
-        wanted = name_filter.get(family, set())
-        benches = (
-            load_species(root=root, repo_id=repo_id, names=sorted(wanted))
-            if family == 'species' and wanted
-            else FAMILY_LOADERS[family](root=root, repo_id=repo_id)
-        )
-        for bench in benches:
-            if bench.name in seen or (wanted and bench.name not in wanted):
-                continue
-            seen.add(bench.name)
-            out.append(bench)
+        wanted = name_filter.get(family) or None
+        out.extend(FAMILY_LOADERS[family](root=root, repo_id=repo_id, names=wanted))
     return out
 
 

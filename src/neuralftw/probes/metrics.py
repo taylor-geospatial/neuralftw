@@ -258,8 +258,8 @@ def per_label_average_precision(
     all positive labels receive ``np.nan``.
 
     Args:
-        y_true: Two-dimensional binary ground-truth array of shape ``(N, T)``
-            (values ``> 0`` are treated as positive; non-finite entries as ``0``).
+        y_true: Two-dimensional finite binary ground-truth array of shape ``(N, T)``
+            (values ``> 0`` are treated as positive).
         y_score: Two-dimensional predicted score array of shape ``(N, T)``.
         min_positives: Minimum positive count required to score a column.
 
@@ -268,7 +268,8 @@ def per_label_average_precision(
         Average Precision (``np.nan`` for ineligible columns).
 
     Raises:
-        ValueError: If inputs are not matching 2D arrays or *min_positives* < 1.
+        ValueError: If inputs are not matching 2D arrays, *y_true* contains non-finite
+            values, or *min_positives* < 1.
     """
     if min_positives < 1:
         raise ValueError(f'min_positives must be at least 1, got {min_positives}.')
@@ -288,11 +289,9 @@ def per_label_average_precision(
             'must be matching 2D arrays.'
         )
     t_dev = t.to(device=p.device)
-    y_bin = (
-        (torch.isfinite(t_dev) & (t_dev > 0))
-        if t_dev.is_floating_point()
-        else (t_dev > 0)
-    )
+    if t_dev.is_floating_point() and not bool(torch.isfinite(t_dev).all()):
+        raise ValueError('y_true must contain only finite values.')
+    y_bin = t_dev > 0
     n_samples, n_labels = int(y_bin.shape[0]), int(y_bin.shape[1])
     out = np.full(n_labels, np.nan, dtype=np.float64)
     pos = y_bin.sum(dim=0)
@@ -336,20 +335,21 @@ def mean_average_precision(
     """Compute unweighted mean Average Precision (mAP) across binary label columns.
 
     Args:
-        y_true: Two-dimensional binary ground-truth array of shape ``(N, T)``
-            (values ``> 0`` are treated as positive; non-finite entries as ``0``).
+        y_true: Two-dimensional finite binary ground-truth array of shape ``(N, T)``
+            (values ``> 0`` are treated as positive).
         y_score: Two-dimensional predicted score array of shape ``(N, T)``.
         min_positives: Minimum positive count required to score a column.
 
     Returns:
-        Scalar mean Average Precision across eligible columns (``0.0`` if none).
+        Scalar mean Average Precision across eligible columns (``NaN`` if none).
 
     Raises:
-        ValueError: If inputs are not matching 2D arrays or *min_positives* < 1.
+        ValueError: If inputs are not matching 2D arrays, *y_true* contains non-finite
+            values, or *min_positives* < 1.
     """
     aps = per_label_average_precision(y_true, y_score, min_positives=min_positives)
     finite = np.isfinite(aps)
-    return float(np.mean(aps[finite])) if bool(finite.any()) else 0.0
+    return float(np.mean(aps[finite])) if bool(finite.any()) else float('nan')
 
 
 __all__ = (

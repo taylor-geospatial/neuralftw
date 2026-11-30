@@ -24,13 +24,15 @@ from ..probes.linear import chunked_probe_score, linear_probe_score
 from ..probes.metrics import (
     classification_metrics_from_cm,
     confusion_matrix,
-    mean_average_precision,
+    per_label_average_precision,
     regression_metrics,
 )
+from ..probes.multilabel import aggregate_multilabel_fold_aps
 from ..probes.spatial import idw_probe_score, kriging_probe_score
 from ..probes.splits import (
     RANDOM_FOLD_ALGORITHM,
     load_geonames_cities,
+    random_fold_ids,
     spatial_fold_ids,
     urban_rural_tags,
 )
@@ -123,12 +125,14 @@ class CoordResult:
 
         Args:
             dataset: CoordBench benchmark name.
-            task: Target task name within *dataset*.
-            task_type: Either ``'regression'`` or ``'classification'``.
+            task: Target task name within *dataset* (``'mean_ap'`` for multi-label).
+            task_type: One of ``'regression'``, ``'classification'``, or
+                ``'multilabel'``.
             method: Probe method label (e.g. ``'linear'``, ``'knn5'``, ``'kriging'``).
             split: Split label (e.g. ``'random'``, ``'spatial'``, ``'official'``).
-            metric_name: Primary metric name (``'r2'`` or ``'accuracy'``).
-            metric_value: Mean primary metric value across evaluated folds.
+            metric_name: Primary metric name (``'r2'``, ``'accuracy'``, or ``'map'``).
+            metric_value: Primary metric value across evaluated folds (species-first
+                mAP for multi-label tasks).
             ci_lower: Lower dispersion bound (mean minus fold standard deviation).
             ci_upper: Upper dispersion bound (mean plus fold standard deviation).
             n_folds: Number of evaluated folds.
@@ -334,7 +338,9 @@ def _valid_label_mask(labels: NDArray[Any], task_type: str) -> NDArray[np.bool_]
     if task_type == 'regression':
         return np.asarray(np.isfinite(arr.astype(np.float64)), dtype=np.bool_)
     if task_type == 'multilabel':
-        return np.ones(len(arr), dtype=np.bool_)
+        return np.asarray(
+            np.isfinite(arr.astype(np.float64)).all(axis=1), dtype=np.bool_
+        )
     return np.array(
         [v is not None and (isinstance(v, str) or np.isfinite(v)) for v in arr],
         dtype=np.bool_,
@@ -380,8 +386,11 @@ def _mean_reg_metrics(
 
 
 def _score_bounds(score: float, fold_scores: Sequence[float]) -> tuple[float, float]:
-    """Compute ``(score - std, score + std)`` across fold scores."""
-    std = float(np.std(fold_scores)) if len(fold_scores) > 1 else 0.0
+    """Compute ``(score - std, score + std)`` across finite fold scores."""
+    if not np.isfinite(score):
+        return float('nan'), float('nan')
+    finite = [s for s in fold_scores if np.isfinite(s)]
+    std = float(np.std(finite)) if len(finite) > 1 else 0.0
     return score - std, score + std
 
 
@@ -839,9 +848,12 @@ def _eval_standard_split(
             confusions=confusions,
             reg_metrics=reg_other,
         )
+        if not np.isfinite(score):
+            continue
         ci_lo, ci_hi = _score_bounds(score, fold_scores)
         macro_f1, bal_acc, kappa = _mean_clf_metrics(confusions or [])
         rmse, mae, nmae, pearson_r, spearman_r = _mean_reg_metrics(reg_other or [])
+        n_scored_folds = sum(1 for s in fold_scores if np.isfinite(s))
         results.append(
             CoordResult(
                 dataset=bench.name,
@@ -853,7 +865,7 @@ def _eval_standard_split(
                 metric_value=score,
                 ci_lower=ci_lo,
                 ci_upper=ci_hi,
-                n_folds=len(fold_scores),
+                n_folds=n_scored_folds,
                 cell_deg=cell_deg,
                 feature_dim=feat_dim,
                 n_samples=n_samples,
@@ -992,9 +1004,29 @@ def _eval_urban_rural_stratified(
             )
             if bench.task_type == 'multilabel':
                 oof_arr = np.asarray(oof, dtype=np.float64)
+                valid_rows = np.flatnonzero(valid)
+                fold_ids = random_fold_ids(
+                    n_samples, folds=cfg.evaluation.folds, seed=cfg.runtime.seed
+                )
+                n_labels = int(np.asarray(labels).shape[1])
                 for split_label, stratum_mask in needed:
-                    sub = valid & stratum_mask
-                    score = mean_average_precision(labels[sub], oof_arr[sub])
+                    stratum_valid = stratum_mask[valid]
+                    fold_aps: list[NDArray[np.float64]] = []
+                    for f in range(cfg.evaluation.folds):
+                        te_idx = valid_rows[(fold_ids == f) & stratum_valid]
+                        if te_idx.size > 0:
+                            fold_aps.append(
+                                per_label_average_precision(
+                                    labels[te_idx], oof_arr[te_idx]
+                                )
+                            )
+                        else:
+                            fold_aps.append(np.full(n_labels, np.nan, dtype=np.float64))
+                    score, fold_scores = aggregate_multilabel_fold_aps(fold_aps)
+                    if not np.isfinite(score):
+                        continue
+                    ci_lo, ci_hi = _score_bounds(score, fold_scores)
+                    n_scored_folds = sum(1 for s in fold_scores if np.isfinite(s))
                     results.append(
                         CoordResult(
                             dataset=bench.name,
@@ -1004,13 +1036,13 @@ def _eval_urban_rural_stratified(
                             split=split_label,
                             metric_name=metric_name,
                             metric_value=score,
-                            ci_lower=score,
-                            ci_upper=score,
-                            n_folds=cfg.evaluation.folds,
+                            ci_lower=ci_lo,
+                            ci_upper=ci_hi,
+                            n_folds=n_scored_folds,
                             cell_deg=0.0,
                             feature_dim=feat_dim,
                             n_samples=n_samples,
-                            n_test=int(sub.sum()),
+                            n_test=int((valid & stratum_mask).sum()),
                             seed=cfg.runtime.seed,
                             model_name=model_name,
                             model_target=model_target,
@@ -1185,6 +1217,8 @@ def _eval_urban_rural_holdout(
         )
         for fold_idx, split_label in needed:
             score = float(fold_scores[fold_idx])
+            if not np.isfinite(score):
+                continue
             n_test = int((valid & (fa == fold_idx)).sum())
             if confusions:
                 stats = classification_metrics_from_cm(confusions[fold_idx])

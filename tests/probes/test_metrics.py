@@ -153,17 +153,15 @@ class TestMeanAveragePrecision:
         y[:8, 1] = 1.0  # tied scores eligible
         y[:2, 2] = 1.0  # too few positives -> skipped
         y[:, 3] = 1.0  # all positive -> skipped
-        y[39, 0] = np.nan  # NaN treated as 0
 
         scores = rng.standard_normal((40, 4))
         scores[:, 1] = np.round(scores[:, 1], 0)  # force ties
 
-        y_clean = np.nan_to_num(y, nan=0.0)
         expected = float(
             np.mean(
                 [
-                    average_precision_score(y_clean[:, 0], scores[:, 0]),
-                    average_precision_score(y_clean[:, 1], scores[:, 1]),
+                    average_precision_score(y[:, 0], scores[:, 0]),
+                    average_precision_score(y[:, 1], scores[:, 1]),
                 ]
             )
         )
@@ -172,7 +170,7 @@ class TestMeanAveragePrecision:
             torch.as_tensor(y), torch.as_tensor(scores)
         ) == pytest.approx(expected)
         # Tie-free integer labels path
-        y_int = y_clean[:, :1].astype(np.int8)
+        y_int = y[:, :1].astype(np.int8)
         assert mean_average_precision(y_int, scores[:, :1]) == pytest.approx(
             average_precision_score(y_int[:, 0], scores[:, 0])
         )
@@ -180,7 +178,12 @@ class TestMeanAveragePrecision:
     def test_no_eligible_columns_and_validation(self) -> None:
         y_zero = np.zeros((10, 2), dtype=np.int8)
         scores = np.ones((10, 2), dtype=np.float64)
-        assert mean_average_precision(y_zero, scores, min_positives=5) == 0.0
+        assert np.isnan(mean_average_precision(y_zero, scores, min_positives=5))
+
+        y_nan = np.zeros((10, 2), dtype=np.float32)
+        y_nan[0, 0] = np.nan
+        with pytest.raises(ValueError, match='finite values'):
+            mean_average_precision(y_nan, scores)
 
         with pytest.raises(ValueError, match='min_positives'):
             mean_average_precision(y_zero, scores, min_positives=0)

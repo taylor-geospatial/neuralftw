@@ -3,6 +3,7 @@
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -433,3 +434,25 @@ class TestLeaderboard:
         # On env: mind-3072 wins sinr-iucn (rank 1) and loses worldclim-bio1 nmae (rank 2) -> 1.5
         assert ranks.loc['mind-3072', 'env (n=2)'] == pytest.approx(1.5)
         assert ranks.loc['geoclip', 'env (n=2)'] == pytest.approx(1.5)
+
+        # Unscorable NaN rows are dropped and never enter scores or corrupt rankings
+        df_nan = pd.concat(
+            [
+                df,
+                pd.DataFrame(
+                    [
+                        ('mind-3072', 'sinr-snt', 'map', float('nan'), None, None),
+                        ('geoclip', 'sinr-snt', 'map', float('nan'), None, None),
+                    ],
+                    columns=df.columns,
+                ),
+            ],
+            ignore_index=True,
+        )
+        scores_nan = bench_scores(
+            df_nan, cls_metric='balanced_accuracy', reg_metric='nmae'
+        )
+        assert 'sinr-snt' not in set(scores_nan['dataset'])
+        ranks_nan, metrics_nan = leaderboard(scores_nan)
+        assert ranks_nan.loc['mind-3072', 'env (n=2)'] == pytest.approx(1.5)
+        assert np.isfinite(metrics_nan['macro']).all()
