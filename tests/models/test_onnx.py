@@ -101,7 +101,7 @@ def _install_fake_ort(
 
 
 def test_onnx_preset_specs_match_zoo() -> None:
-    assert len(ONNX_PRESET_SPECS) == 28
+    assert len(ONNX_PRESET_SPECS) == 31
     assert set(ONNX_PRESET_PRECISIONS) == set(ONNX_PRESET_SPECS)
     registered = set(list_models())
     for preset, spec in ONNX_PRESET_SPECS.items():
@@ -290,6 +290,21 @@ def test_onnx_quantized_precisions_and_mind_slicing(
         'taylor-geospatial/neuralftw-zoo',
         'geoclip/model_int4_bs32.onnx',
     )
+
+    # External-data ONNX exports (nerf-earth FP32/FP16) fetch companion .data
+    calls.clear()
+    enc_ne_fp32 = onnx_encoder('nerf-earth', precision='fp32')
+    assert enc_ne_fp32.embed_dim == 1023
+    assert calls == [
+        ('taylor-geospatial/neuralftw-zoo', 'nerf-earth-n10/model.onnx'),
+        ('taylor-geospatial/neuralftw-zoo', 'nerf-earth-n10/model.onnx.data'),
+    ]
+    calls.clear()
+    enc_ne_int4 = onnx_encoder('nerf-earth', precision='int4')
+    assert enc_ne_int4.embed_dim == 1023
+    assert calls == [
+        ('taylor-geospatial/neuralftw-zoo', 'nerf-earth-n10/model_int4_bs32.onnx')
+    ]
 
     enc_mind = onnx_encoder('mind', precision='int4')
     assert enc_mind.embed_dim == 64

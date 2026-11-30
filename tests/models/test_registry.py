@@ -50,6 +50,9 @@ EXPECTED_PRESETS: tuple[str, ...] = (
     'mind-3072',
     'mind-head',
     'nerf',
+    'nerf-earth',
+    'nerf-earth-hashgrid-depth4',
+    'nerf-earth-smooth-global',
     'osmgraphclip',
     'osmgraphclip-a-l10',
     'osmgraphclip-a-l40',
@@ -204,6 +207,9 @@ class TestPackagedPresets:
             'gtloc',
             'hydroloc',
             'geoclosp',
+            'nerf-earth',
+            'nerf-earth-smooth-global',
+            'nerf-earth-hashgrid-depth4',
             'galileo-tiny',
             'galileo-tiny-dec',
             'terramind-base',
@@ -264,6 +270,17 @@ class TestPackagedPresets:
             )
         elif name == 'climplicit':
             extra.update({'dim_hidden': 16, 'dim_out': 8, 'num_layers': 2})
+        elif name.startswith('nerf-earth'):
+            extra.update(
+                {
+                    'embed_dim': 16,
+                    'num_levels': 2,
+                    'features_per_level': 2,
+                    'log2_hashmap_size': 4,
+                    'hidden_features': 16,
+                    'depth': 1,
+                }
+            )
         elif name == 'tte':
             extra.update(
                 {

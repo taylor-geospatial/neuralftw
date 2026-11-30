@@ -78,6 +78,31 @@ We measured each variant across three evaluations:
 | | `int4_nbits` (L0 FP32) | 4.96 | 26.2 | 0.99889 | 0.99927 | 0.4489 | 0.8316 (-0.0012) | 0.7591 (-0.0012) | 446.7 | +0.01% | 0.00796 (0.00%) | 21.37 |
 | | `int4_nbits_incl_l0` | 2.27 | 30.6 | 0.99004 | 0.99808 | 0.8643 | 0.8292 (-0.0036) | 0.7555 (-0.0048) | 445.8 | -0.19% | 0.00796 (0.00%) | 21.38 |
 
+## Results: NeRF-Earth Hash-Grid + SIREN Encoders
+
+Because NeRF-Earth models combine multiresolution spherical hash tables (`Gather` lookup tables) with a SIREN MLP (with `n10`'s 16 tables accounting for `4.00 GiB` of its `4.30 GiB` checkpoint), `scripts/export_onnx.py` quantizes both the hidden linear layers and the hash tables while keeping the first `w0 = 30` SIREN layer (`location_tower.hidden_layers.0`) in FP32:
+
+- **`fp16`**: hidden `Gemm` layers and hash tables stored in FP16 (`Gather(fp16) -> Cast(fp32)`).
+- **`int8`**: hidden linear layers use `MatMulNBits` INT8 (`block_size=128`); hash tables use per-column unsigned INT8 affine dequantization.
+- **`int4`**: hidden linear layers use `MatMulNBits` INT4 (`block_size=32`); hash tables use row-block (`bs=128`) 4-bit nibble packing (`2 x uint4` per byte) unpacked with standard opset-18 FP32 arithmetic.
+
+For `nerf-earth-n10`, `fp32` and `fp16` exceed protobuf's 2 GiB single-file limit and store tensors in companion `.onnx.data` sidecars (auto-downloaded by `neuralftw.get_model(..., backend='onnx')`), whereas `int8` (`1,080.17 MiB`) and `int4` (`611.47 MiB`, 7.0× smaller) fit into single self-contained `.onnx` files. Measured across global test batches (`B = 1, 7, 32` covering cities, equator, `±89.9°` poles, and `±180°` antimeridian):
+
+| Model | Variant | Size (MiB) | Format | `max_diff` | `min_cos` |
+|---|---|---:|---|---:|---:|
+| **`nerf-earth-n10`** (`1023-d`) | `fp32` | 4,306.15 | `.onnx` + `.data` | `5.96e-05` | `0.99999993` |
+| | `fp16` | 2,154.11 | `.onnx` + `.data` | `1.29e-04` | `0.99999988` |
+| | `int8` | 1,080.17 | Single file | `3.74e-03` | `0.99977778` |
+| | `int4` (`bs=32`) | 611.47 | Single file | `1.68e-02` | `0.99416268` |
+| **`nerf-earth-smooth-global`** (`256-d`) | `fp32` | 6.36 | Single file | `8.42e-07` | `1.00000000` |
+| | `fp16` | 3.58 | Single file | `2.80e-04` | `0.99999890` |
+| | `int8` | 2.24 | Single file | `4.12e-03` | `0.99983064` |
+| | `int4` (`bs=32`) | 1.68 | Single file | `5.25e-02` | `0.95641043` |
+| **`nerf-earth-hashgrid-depth4`** (`256-d`) | `fp32` | 7.36 | Single file | `1.14e-06` | `1.00000000` |
+| | `fp16` | 4.09 | Single file | `5.50e-04` | `0.99999403` |
+| | `int8` | 2.50 | Single file | `9.13e-03` | `0.99904736` |
+| | `int4` (`bs=32`) | 1.84 | Single file | `9.28e-02` | `0.86430142` |
+
 ## Results: Chrome WebGPU and WASM (`N = 3,076`)
 
 | Model / Variant | Size (MiB) | `ort-web@1.31.1` WebGPU | `ort-web@1.31.1` WASM | `ort-web@1.20.1` WebGPU | `ort-web@1.20.1` WASM | WebGPU `cos` vs CPU FP32 |

@@ -4,7 +4,7 @@ Stripped location-encoder checkpoints and dynamic-batch ONNX exports live in [`t
 MIND FP32 weights stay in [`taylor-geospatial/MIND`](https://huggingface.co/taylor-geospatial/MIND), and the Galileo and TerraMind foundation-model checkpoints load directly from their upstream Hugging Face repos.
 Every preset runs in pure PyTorch with no external model wrappers (`rshf`, `geoclip`, `terratorch`, `transformers`, or runtime `git clone`s are not needed).
 
-## Registered Presets (40)
+## Registered Presets (43)
 
 | Preset | Family | Temporal Input (Default) | `embed_dim` | Weight Source | Size | License |
 |---|---|---|---:|---|---:|---|
@@ -43,6 +43,9 @@ Every preset runs in pure PyTorch with no external model wrappers (`rshf`, `geoc
 | `gtloc` | Neural INR | Time-invariant | 512 | `neuralftw-zoo` | 37.8 MB | CC-BY-NC-4.0 |
 | `hydroloc` | Neural INR | Time-invariant | 512 (MRL) | `neuralftw-zoo` | 4.21 MB | Apache-2.0 |
 | `geoclosp` | Neural INR | Time-invariant | 384 | `neuralftw-zoo` | 2.18 MB | CreativeML-OpenRAIL-M |
+| `nerf-earth` | Neural INR | Time-invariant | 1023 | `neuralftw-zoo` | 4.51 GB | MIT |
+| `nerf-earth-smooth-global` | Neural INR | Time-invariant | 256 | `neuralftw-zoo` | 5.83 MB | MIT |
+| `nerf-earth-hashgrid-depth4` | Neural INR | Time-invariant | 256 | `neuralftw-zoo` | 6.88 MB | MIT |
 | `galileo-tiny` | EO Foundation Model | Time-invariant | 192 | `nasaharvest/galileo` | 22.9 MB | Apache-2.0 |
 | `galileo-tiny-dec` | EO Foundation Model | Fixed seasonal `[1,4,7,10]` | 768 | `nasaharvest/galileo` | 30.4 MB | Apache-2.0 |
 | `terramind-base` | EO Foundation Model | Time-invariant | 768 | `ibm-esa-geospatial/TerraMind-1.0-base` | 1.52 GB | Apache-2.0 |
@@ -52,5 +55,5 @@ Every preset runs in pure PyTorch with no external model wrappers (`rshf`, `geoc
 !!! note "Licenses and Attribution"
     NeuralFTW code is MIT-licensed.
     Bundled city coordinates (`cities15000.parquet`) come from [GeoNames](https://www.geonames.org/) under CC-BY-4.0.
-    Pretrained checkpoints keep their upstream licenses, including CC-BY-4.0 for Climplicit, TerraNova, AlphaEarth, and TESSERA, CC-BY-NC-4.0 (non-commercial) for GT-Loc, CreativeML-OpenRAIL-M for GeoCLOSP-RN, and Apache-2.0 for HydroLoc (trained on [`isaaccorley/hydro`](https://huggingface.co/datasets/isaaccorley/hydro)).
+    Pretrained checkpoints keep their upstream licenses, including CC-BY-4.0 for Climplicit, TerraNova, AlphaEarth, and TESSERA, CC-BY-NC-4.0 (non-commercial) for GT-Loc, CreativeML-OpenRAIL-M for GeoCLOSP-RN, Apache-2.0 for HydroLoc (trained on [`isaaccorley/hydro`](https://huggingface.co/datasets/isaaccorley/hydro)), and MIT for NeRF-Earth (Caleb Robinson, [`calebrob6/nerf-earth`](https://huggingface.co/calebrob6/nerf-earth), trained on geotagged Wikipedia articles and Overture Maps / OSM-derived labels with no accompanying paper).
     \*`csp-inat` and `csp-fmow` come from the CSP release (Mai et al., ICML 2023), which carries no license file and is marked unlicensed pending author confirmation.

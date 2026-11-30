@@ -13,6 +13,7 @@ from . import (
     hydroloc,
     lesinr,
     mind,
+    nerf_earth,
     onnx,
     osmgraphclip,
     products,
@@ -60,6 +61,12 @@ from .mind import (
     ReSIRENLocationEncoder,
     SIRENLayer,
     load_mind,
+)
+from .nerf_earth import (
+    NeRFEarth_Weights,
+    NeRFEarthLocationEncoder,
+    SirenTower,
+    SphericalHashGrid,
 )
 from .onnx import (
     ONNX_PRESET_PRECISIONS,
@@ -175,6 +182,8 @@ __all__: tuple[str, ...] = (
     'ModelPreset',
     'MultiLayerFeedForwardNN',
     'MultiResolutionHashEncoding',
+    'NeRFEarthLocationEncoder',
+    'NeRFEarth_Weights',
     'NeRFLocationEncoder',
     'ONNXLocationEncoder',
     'ONNXPrecision',
@@ -196,7 +205,9 @@ __all__: tuple[str, ...] = (
     'SinCosLocationEncoder',
     'SingleFeedForwardNN',
     'SirenNet',
+    'SirenTower',
     'SphericalHarmonicLocationEncoder',
+    'SphericalHashGrid',
     'StableAnalyticSphericalHarmonics',
     'TESSERALocationEncoder',
     'TTELocationEncoder',
@@ -235,6 +246,7 @@ __all__: tuple[str, ...] = (
     'list_models',
     'load_mind',
     'mind',
+    'nerf_earth',
     'onnx',
     'onnx_encoder',
     'osmgraphclip',

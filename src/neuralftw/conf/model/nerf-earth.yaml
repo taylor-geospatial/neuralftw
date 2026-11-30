@@ -1,0 +1,5 @@
+name: nerf-earth
+target: neuralftw.models.nerf_earth.NeRFEarthLocationEncoder
+kwargs:
+  weights: N10
+description: NeRF-Earth n10 spherical hash-grid SIREN location encoder trained on Overture Maps + Wikipedia (1023-d).

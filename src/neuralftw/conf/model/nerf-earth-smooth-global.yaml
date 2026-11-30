@@ -1,0 +1,5 @@
+name: nerf-earth-smooth-global
+target: neuralftw.models.nerf_earth.NeRFEarthLocationEncoder
+kwargs:
+  weights: SMOOTH_GLOBAL
+description: NeRF-Earth smooth-global spherical hash-grid SIREN location encoder trained on Wikipedia + GeoCLIP distillation (256-d).

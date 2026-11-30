@@ -109,9 +109,28 @@ ONNX_PRESET_SPECS: dict[str, tuple[str, str, int, bool, int]] = {
     'gtloc': (_ZOO_REPO_ID, 'gtloc/model.onnx', 512, False, 2020),
     'hydroloc': (_ZOO_REPO_ID, 'hydroloc/model.onnx', 512, False, 2020),
     'geoclosp': (_ZOO_REPO_ID, 'geoclosp-rn/model.onnx', 384, False, 2020),
+    'nerf-earth': (_ZOO_REPO_ID, 'nerf-earth-n10/model.onnx', 1023, False, 2020),
+    'nerf-earth-smooth-global': (
+        _ZOO_REPO_ID,
+        'nerf-earth-smooth-global/model.onnx',
+        256,
+        False,
+        2020,
+    ),
+    'nerf-earth-hashgrid-depth4': (
+        _ZOO_REPO_ID,
+        'nerf-earth-hashgrid-depth4/model.onnx',
+        256,
+        False,
+        2020,
+    ),
     'mind': (_ZOO_REPO_ID, 'mind/model_int8.onnx', 64, False, 2021),
     'mind-3072': (_ZOO_REPO_ID, 'mind/model_int8.onnx', 3072, False, 2021),
 }
+
+_EXTERNAL_DATA_FILES: frozenset[str] = frozenset(
+    {'nerf-earth-n10/model.onnx', 'nerf-earth-n10/model_fp16.onnx'}
+)
 
 #: Available quantized ONNX precisions per preset in ``taylor-geospatial/neuralftw-zoo``.
 ONNX_PRESET_PRECISIONS: dict[str, tuple[str, ...]] = {
@@ -207,6 +226,8 @@ class ONNXLocationEncoder(LocationEncoder):
             resolved_path = os.fspath(model_path)
         elif repo_id is not None and filename is not None:
             resolved_path = hf_download(repo_id, filename)
+            if filename in _EXTERNAL_DATA_FILES:
+                hf_download(repo_id, f'{filename}.data')
         else:
             raise ValueError(
                 'Either model_path or both repo_id and filename must be provided.'
