@@ -3,6 +3,14 @@
 
 """Downstream probing, splitting, metrics, and spatial interpolation utilities."""
 
+from .baselines import (
+    DEFAULT_MATERN_ALPHAS,
+    DEFAULT_MATERN_LENGTHSCALES_KM,
+    DEFAULT_MATERN_NUS,
+    gbm_probe_score,
+    matern_probe_score,
+    rfsi_probe_score,
+)
 from .classifiers import (
     DEFAULT_LOGREG_CS,
     LBFGSLogReg,
@@ -44,6 +52,9 @@ __all__ = (
     'BUNDLED_CITIES15000_PATH',
     'CHUNK_GAMMAS',
     'DEFAULT_LOGREG_CS',
+    'DEFAULT_MATERN_ALPHAS',
+    'DEFAULT_MATERN_LENGTHSCALES_KM',
+    'DEFAULT_MATERN_NUS',
     'EARTH_RADIUS_KM',
     'MRL_BOUNDARIES',
     'RANDOM_FOLD_ALGORITHM',
@@ -56,6 +67,7 @@ __all__ = (
     'classification_metrics_from_cm',
     'confusion_matrix',
     'fit_ridge_cp',
+    'gbm_probe_score',
     'idw_probe_score',
     'knn_probe_score',
     'kriging_probe_score',
@@ -63,10 +75,12 @@ __all__ = (
     'load_geonames_cities',
     'load_sparse_cm',
     'logreg_probe_score',
+    'matern_probe_score',
     'mlp_probe_score',
     'power_penalty_weights',
     'random_fold_ids',
     'regression_metrics',
+    'rfsi_probe_score',
     'save_sparse_cm',
     'spatial_fold_ids',
     'urban_rural_tags',

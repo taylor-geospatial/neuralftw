@@ -1421,6 +1421,7 @@ dependencies = [
     { name = "pyarrow" },
     { name = "pyyaml" },
     { name = "safetensors" },
+    { name = "scikit-learn" },
     { name = "scipy" },
     { name = "torch" },
     { name = "torchid" },
@@ -1436,7 +1437,6 @@ all = [
     { name = "requests" },
     { name = "ruff" },
     { name = "s3fs" },
-    { name = "scikit-learn" },
     { name = "ty" },
     { name = "zarr" },
 ]
@@ -1455,7 +1455,6 @@ tests = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pytest-socket" },
-    { name = "scikit-learn" },
 ]
 
 [package.metadata]
@@ -1479,7 +1478,7 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'style'", specifier = ">=0.14" },
     { name = "s3fs", marker = "extra == 'products'", specifier = ">=2024" },
     { name = "safetensors", specifier = ">=0.4" },
-    { name = "scikit-learn", marker = "extra == 'tests'", specifier = ">=1.5" },
+    { name = "scikit-learn", specifier = ">=1.5" },
     { name = "scipy", specifier = ">=1.14" },
     { name = "torch", specifier = ">=2.5" },
     { name = "torchid", specifier = ">=0.7.0" },

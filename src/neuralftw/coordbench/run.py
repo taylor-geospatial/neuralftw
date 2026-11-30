@@ -18,6 +18,7 @@ from .._errors import ConfigError
 from .._types import Path
 from ..models._base import LocationEncoder
 from ..models.registry import build_model, resolve_model_preset
+from ..probes.baselines import gbm_probe_score, matern_probe_score, rfsi_probe_score
 from ..probes.classifiers import knn_probe_score, logreg_probe_score, mlp_probe_score
 from ..probes.linear import chunked_probe_score, linear_probe_score
 from ..probes.metrics import (
@@ -78,7 +79,9 @@ RESUME_KEY_COLS: tuple[str, ...] = (
     'fold_algorithm',
 )
 
-_SPATIAL_METHODS: frozenset[str] = frozenset({'idw', 'kriging'})
+_SPATIAL_METHODS: frozenset[str] = frozenset(
+    {'idw', 'kriging', 'matern', 'gbm', 'rfsi'}
+)
 _CLASSIFICATION_ONLY_METHODS: frozenset[str] = frozenset({'knn', 'logreg'})
 
 
@@ -496,6 +499,46 @@ def _run_single_probe(
             folds=cfg.evaluation.folds,
             seed=cfg.runtime.seed,
             cell_deg=cell_deg,
+            test_mask=test_mask,
+            fold_assign=fold_assign,
+            confusions=confusions,
+            reg_metrics=reg_metrics,
+        )
+    if method == 'matern':
+        return matern_probe_score(
+            lat,
+            lon,
+            labels,
+            task_type=task_type,
+            folds=cfg.evaluation.folds,
+            seed=cfg.runtime.seed,
+            device=cfg.runtime.device,
+            test_mask=test_mask,
+            fold_assign=fold_assign,
+            confusions=confusions,
+            reg_metrics=reg_metrics,
+        )
+    if method == 'gbm':
+        return gbm_probe_score(
+            lat,
+            lon,
+            labels,
+            task_type=task_type,
+            folds=cfg.evaluation.folds,
+            seed=cfg.runtime.seed,
+            test_mask=test_mask,
+            fold_assign=fold_assign,
+            confusions=confusions,
+            reg_metrics=reg_metrics,
+        )
+    if method == 'rfsi':
+        return rfsi_probe_score(
+            lat,
+            lon,
+            labels,
+            task_type=task_type,
+            folds=cfg.evaluation.folds,
+            seed=cfg.runtime.seed,
             test_mask=test_mask,
             fold_assign=fold_assign,
             confusions=confusions,
