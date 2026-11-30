@@ -402,3 +402,34 @@ class TestLeaderboard:
             ValueError, match="Missing regression metric column 'spearman_r'"
         ):
             bench_scores(reg_no_col, reg_metric='spearman_r')
+
+    def test_multilabel_map_preserved_and_ranked_higher_is_better(self) -> None:
+        df = pd.DataFrame(
+            [
+                ('mind-3072', 'sinr-iucn', 'map', 0.85, None, None),
+                ('geoclip', 'sinr-iucn', 'map', 0.81, None, None),
+                ('mind-3072', 'worldclim-bio1', 'r2', 0.8, None, 0.4),
+                ('geoclip', 'worldclim-bio1', 'r2', 0.5, None, 0.2),
+                ('mind-3072', 'country', 'accuracy', 0.9, 0.6, None),
+                ('geoclip', 'country', 'accuracy', 0.8, 0.85, None),
+            ],
+            columns=[
+                'model_name',
+                'dataset',
+                'metric_name',
+                'metric_value',
+                'balanced_accuracy',
+                'nmae',
+            ],
+        )
+        scores = bench_scores(df, cls_metric='balanced_accuracy', reg_metric='nmae')
+        iucn = scores[scores['dataset'] == 'sinr-iucn'].set_index('model_name')
+        assert iucn['family'].tolist() == ['env', 'env']
+        assert iucn['lower_is_better'].tolist() == [False, False]
+        assert iucn.loc['mind-3072', 'score'] == pytest.approx(0.85)
+        assert iucn.loc['geoclip', 'score'] == pytest.approx(0.81)
+
+        ranks, _ = leaderboard(scores)
+        # On env: mind-3072 wins sinr-iucn (rank 1) and loses worldclim-bio1 nmae (rank 2) -> 1.5
+        assert ranks.loc['mind-3072', 'env (n=2)'] == pytest.approx(1.5)
+        assert ranks.loc['geoclip', 'env (n=2)'] == pytest.approx(1.5)
