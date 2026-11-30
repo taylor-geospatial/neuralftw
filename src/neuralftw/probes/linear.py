@@ -694,6 +694,55 @@ def _moments_to_ridge_system(
     return gram, rhs, mu, ym, inv_sd
 
 
+def _score_val_block_mse(
+    evals: Tensor,
+    evecs: Tensor,
+    proj: Tensor,
+    mu: Tensor,
+    ym: Tensor,
+    inv_sd: Tensor,
+    sc: Tensor | None,
+    val_stat: tuple[int, Tensor, Tensor, Tensor, Tensor, float],
+    alphas: tuple[float, ...],
+    t_cols: int,
+) -> NDArray[np.float64]:
+    """Evaluate negative validation MSE for one held-out block across *alphas*."""
+    nv, sxv, syv, mxxv, mxyv, myyv = val_stat
+    cxx_v = (
+        mxxv
+        - torch.outer(mu, sxv)
+        - torch.outer(sxv, mu)
+        + float(nv) * torch.outer(mu, mu)
+    )
+    cxy_v = (
+        mxyv
+        - torch.outer(mu, syv)
+        - torch.outer(sxv, ym)
+        + float(nv) * torch.outer(mu, ym)
+    )
+    eff = inv_sd if sc is None else inv_sd * sc
+    gvp = eff[:, None] * cxx_v * eff[None, :]
+    rvp = eff[:, None] * cxy_v
+    rr = (
+        myyv
+        - 2.0 * float((syv * ym).sum().item())
+        + float(nv) * float((ym * ym).sum().item())
+    )
+    ptp = evecs.T @ gvp @ evecs
+    ptr = evecs.T @ rvp
+    denom = float(nv * t_cols)
+    out = np.empty(len(alphas), dtype=np.float64)
+    for ai, alpha in enumerate(alphas):
+        c = proj / (evals + alpha)[:, None]
+        mse = (
+            float(((ptp @ c) * c).sum().item())
+            - 2.0 * float((ptr * c).sum().item())
+            + rr
+        ) / denom
+        out[ai] = -mse
+    return out
+
+
 def _run_multilabel_block_cv(
     feats: Tensor,
     targets: Tensor,
@@ -714,60 +763,35 @@ def _run_multilabel_block_cv(
     n_alphas = len(alphas)
     fold_scores_raw: list[NDArray[np.float64]] = []
 
-    for f in range(n_blocks):
-        tr_outer = [b for b in range(n_blocks) if b != f]
-        if len(scales_t) == 1 and n_alphas == 1:
-            best_pi, best_ai = 0, 0
-        else:
-            in_scores = np.zeros((len(scales_t), n_alphas), dtype=np.float64)
-            for val_b in tr_outer:
-                tr_inner = [b for b in tr_outer if b != val_b]
+    best_choices: list[tuple[int, int]]
+    if len(scales_t) == 1 and n_alphas == 1:
+        best_choices = [(0, 0) for _ in range(n_blocks)]
+    else:
+        in_scores = np.zeros((n_blocks, len(scales_t), n_alphas), dtype=np.float64)
+        for a in range(n_blocks):
+            for b in range(a + 1, n_blocks):
+                tr_inner = [k for k in range(n_blocks) if k != a and k != b]
                 gram, rhs, mu, ym, inv_sd = _moments_to_ridge_system(
                     stats, tr_inner, standardize
                 )
-                nv, sxv, syv, mxxv, mxyv, myyv = stats[val_b]
-                cxx_v = (
-                    mxxv
-                    - torch.outer(mu, sxv)
-                    - torch.outer(sxv, mu)
-                    + float(nv) * torch.outer(mu, mu)
-                )
-                cxy_v = (
-                    mxyv
-                    - torch.outer(mu, syv)
-                    - torch.outer(sxv, ym)
-                    + float(nv) * torch.outer(mu, ym)
-                )
-                gv = inv_sd[:, None] * cxx_v * inv_sd[None, :]
-                rv = inv_sd[:, None] * cxy_v
-                rr = (
-                    myyv
-                    - 2.0 * float((syv * ym).sum().item())
-                    + float(nv) * float((ym * ym).sum().item())
-                )
-                denom = float(nv * t_cols)
                 for pi, sc in enumerate(scales_t):
                     if sc is None:
-                        gp, rp, gvp, rvp = gram, rhs, gv, rv
+                        gp, rp = gram, rhs
                     else:
                         gp = sc[:, None] * gram * sc[None, :]
                         rp = sc[:, None] * rhs
-                        gvp = sc[:, None] * gv * sc[None, :]
-                        rvp = sc[:, None] * rv
                     evals, evecs = torch.linalg.eigh(gp)
                     evals = evals.clamp_min(0.0)
                     proj = evecs.T @ rp
-                    ptp = evecs.T @ gvp @ evecs
-                    ptr = evecs.T @ rvp
-                    for ai, alpha in enumerate(alphas):
-                        c = proj / (evals + alpha)[:, None]
-                        mse = (
-                            float(((ptp @ c) * c).sum().item())
-                            - 2.0 * float((ptr * c).sum().item())
-                            + rr
-                        ) / denom
-                        in_scores[pi, ai] -= mse
-            flat_best = int(np.argmax(in_scores))
+                    in_scores[a, pi] += _score_val_block_mse(
+                        evals, evecs, proj, mu, ym, inv_sd, sc, stats[b], alphas, t_cols
+                    )
+                    in_scores[b, pi] += _score_val_block_mse(
+                        evals, evecs, proj, mu, ym, inv_sd, sc, stats[a], alphas, t_cols
+                    )
+        best_choices = []
+        for f in range(n_blocks):
+            flat_best = int(np.argmax(in_scores[f]))
             best_pi, best_ai = divmod(flat_best, n_alphas)
             if n_alphas > 1 and best_ai in (0, n_alphas - 1):
                 warnings.warn(
@@ -775,6 +799,11 @@ def _run_multilabel_block_cv(
                     UserWarning,
                     stacklevel=4,
                 )
+            best_choices.append((best_pi, best_ai))
+
+    for f in range(n_blocks):
+        tr_outer = [b for b in range(n_blocks) if b != f]
+        best_pi, best_ai = best_choices[f]
 
         gram_o, rhs_o, mu_o, ym_o, inv_sd_o = _moments_to_ridge_system(
             stats, tr_outer, standardize

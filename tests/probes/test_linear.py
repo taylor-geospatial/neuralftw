@@ -659,8 +659,15 @@ class TestChunkedProbeScore:
             standardize=False,
         )
         assert s_nostd > 0.7
-        s_interior, _ = linear_probe_score(
-            x, y, task_type='multilabel', folds=5, seed=0, alphas=(1e-6, 1.0, 1e6)
+        s_interior, _ = chunked_probe_score(
+            x,
+            y,
+            task_type='multilabel',
+            folds=5,
+            seed=0,
+            alphas=(1e-6, 1.0, 1e6),
+            gammas=(10.0,),
+            boundaries=(6,),
         )
         assert s_interior > 0.7
 
