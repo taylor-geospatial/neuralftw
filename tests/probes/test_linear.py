@@ -636,7 +636,7 @@ class TestChunkedProbeScore:
         with pytest.raises(ValueError, match='multilabel labels must be non-empty 2D'):
             linear_probe_score(x, y[:, 0], task_type='multilabel')
 
-        # All-zero labels -> zero eligible species columns
+        # All-zero labels -> zero eligible species columns (exercises fallback path)
         z_score, z_folds = linear_probe_score(
             x[:20],
             np.zeros((20, 2), dtype=np.float32),
@@ -647,3 +647,34 @@ class TestChunkedProbeScore:
         )
         assert z_score == 0.0
         assert z_folds == [0.0, 0.0]
+
+        # Cover 1-pass block CV branches: standardize=False, single alpha, interior alpha
+        s_nostd, _ = linear_probe_score(
+            x,
+            y,
+            task_type='multilabel',
+            folds=5,
+            seed=0,
+            alphas=(1.0,),
+            standardize=False,
+        )
+        assert s_nostd > 0.7
+        s_interior, _ = linear_probe_score(
+            x, y, task_type='multilabel', folds=5, seed=0, alphas=(1e-6, 1.0, 1e6)
+        )
+        assert s_interior > 0.7
+
+        # Cover fallback path with explicit test_mask + return_oof=True
+        tmask = np.zeros(100, dtype=np.bool_)
+        tmask[:25] = True
+        tm_score, tm_folds, tm_oof = linear_probe_score(
+            x,
+            y,
+            task_type='multilabel',
+            test_mask=tmask,
+            alphas=(0.1, 1.0, 10.0),
+            return_oof=True,
+        )
+        assert len(tm_folds) == 1
+        assert tm_score > 0.7
+        assert np.isfinite(tm_oof[tmask]).all()

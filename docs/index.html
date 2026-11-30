@@ -1690,6 +1690,9 @@
         'satclip-air-temp',
         'bt-biomass',
         'bt-bioclim',
+        'sinr-iucn',
+        'sinr-snt',
+        'geolifeclef-pa',
       ]);
 
       const LAND = new Set([
@@ -2720,7 +2723,9 @@
               ? CLS_METRICS[info.metric_name].short
               : REG_METRICS[info.metric_name]
                 ? REG_METRICS[info.metric_name].short
-                : info.metric_name;
+                : info.metric_name === 'map'
+                  ? 'mAP'
+                  : info.metric_name;
             opt.textContent = `${info.dataset} (${mDisp})`;
             grp.appendChild(opt);
             allOrdered.push(info.dataset);
@@ -2883,7 +2888,9 @@
             ? regMeta.full
             : sampleRow.task_type === 'classification'
               ? clsMeta.full
-              : sampleRow.metric_name;
+              : sampleRow.metric_name === 'map'
+                ? 'Mean Average Precision (mAP)'
+                : sampleRow.metric_name;
         const nSamplesStr = sampleRow.n_samples ? `N = ${sampleRow.n_samples.toLocaleString()}` : '';
         const nTasksStr = sampleRow.n_tasks > 1 ? `${sampleRow.n_tasks} targets averaged` : '';
         el.datasetMeta.innerHTML = `

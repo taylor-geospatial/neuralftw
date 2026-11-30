@@ -640,6 +640,172 @@ def _predict_selected(
     return pred
 
 
+def _block_moments(
+    feats: Tensor, targets: Tensor, groups: list[NDArray[np.int64]], chunk_rows: int
+) -> list[tuple[int, Tensor, Tensor, Tensor, Tensor, float]]:
+    """Accumulate exact float64 sufficient statistics per disjoint fold block."""
+    d = int(feats.shape[1])
+    t_cols = int(targets.shape[1])
+    dev = feats.device
+    stats: list[tuple[int, Tensor, Tensor, Tensor, Tensor, float]] = []
+    for grp in groups:
+        idx = torch.as_tensor(grp, dtype=torch.long, device=dev)
+        n_b = int(idx.shape[0])
+        sx = torch.zeros(d, dtype=torch.float64, device=dev)
+        sy = torch.zeros(t_cols, dtype=torch.float64, device=dev)
+        mxx = torch.zeros((d, d), dtype=torch.float64, device=dev)
+        mxy = torch.zeros((d, t_cols), dtype=torch.float64, device=dev)
+        myy = 0.0
+        for s in range(0, n_b, chunk_rows):
+            sub = idx[s : s + chunk_rows]
+            xb = feats[sub].double()
+            yb = targets[sub].double()
+            sx.add_(xb.sum(0))
+            sy.add_(yb.sum(0))
+            mxx.addmm_(xb.T, xb)
+            mxy.addmm_(xb.T, yb)
+            myy += float((yb * yb).sum().item())
+        stats.append((n_b, sx, sy, mxx, mxy, myy))
+    return stats
+
+
+def _moments_to_ridge_system(
+    stats: list[tuple[int, Tensor, Tensor, Tensor, Tensor, float]],
+    tr_blocks: list[int],
+    standardize: bool,
+) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
+    """Assemble standardized centered ``(gram, rhs, mu, ym, inv_sd)`` from block moments."""
+    ntr = sum(stats[b][0] for b in tr_blocks)
+    sx = sum((stats[b][1] for b in tr_blocks[1:]), stats[tr_blocks[0]][1].clone())
+    sy = sum((stats[b][2] for b in tr_blocks[1:]), stats[tr_blocks[0]][2].clone())
+    mxx = sum((stats[b][3] for b in tr_blocks[1:]), stats[tr_blocks[0]][3].clone())
+    mxy = sum((stats[b][4] for b in tr_blocks[1:]), stats[tr_blocks[0]][4].clone())
+    mu = sx / float(ntr)
+    ym = sy / float(ntr)
+    cxx = mxx - float(ntr) * torch.outer(mu, mu)
+    cxy = mxy - torch.outer(mu, sy)
+    if standardize:
+        sd = (cxx.diag() / float(max(1, ntr - 1))).clamp_min(0.0).sqrt()
+        inv_sd = torch.where(sd > 1e-4, 1.0 / sd.clamp_min(1e-4), torch.zeros_like(sd))
+    else:
+        inv_sd = torch.ones_like(mu)
+    gram = inv_sd[:, None] * cxx * inv_sd[None, :]
+    rhs = inv_sd[:, None] * cxy
+    return gram, rhs, mu, ym, inv_sd
+
+
+def _run_multilabel_block_cv(
+    feats: Tensor,
+    targets: Tensor,
+    groups: list[NDArray[np.int64]],
+    valid_rows: NDArray[np.int64],
+    alphas: tuple[float, ...],
+    scales_t: list[Tensor | None],
+    standardize: bool,
+    oof: NDArray[np.float64] | NDArray[np.int64] | None,
+) -> list[NDArray[np.float64]]:
+    """Run 1-pass sufficient-statistics nested-CV multilabel ridge across fold blocks."""
+    d = int(feats.shape[1])
+    t_cols = int(targets.shape[1])
+    dev = feats.device
+    chunk_rows = max(1, _GRAM_CHUNK_ELEMS // max(1, d, t_cols))
+    stats = _block_moments(feats, targets, groups, chunk_rows)
+    n_blocks = len(groups)
+    n_alphas = len(alphas)
+    fold_scores_raw: list[NDArray[np.float64]] = []
+
+    for f in range(n_blocks):
+        tr_outer = [b for b in range(n_blocks) if b != f]
+        if len(scales_t) == 1 and n_alphas == 1:
+            best_pi, best_ai = 0, 0
+        else:
+            in_scores = np.zeros((len(scales_t), n_alphas), dtype=np.float64)
+            for val_b in tr_outer:
+                tr_inner = [b for b in tr_outer if b != val_b]
+                gram, rhs, mu, ym, inv_sd = _moments_to_ridge_system(
+                    stats, tr_inner, standardize
+                )
+                nv, sxv, syv, mxxv, mxyv, myyv = stats[val_b]
+                cxx_v = (
+                    mxxv
+                    - torch.outer(mu, sxv)
+                    - torch.outer(sxv, mu)
+                    + float(nv) * torch.outer(mu, mu)
+                )
+                cxy_v = (
+                    mxyv
+                    - torch.outer(mu, syv)
+                    - torch.outer(sxv, ym)
+                    + float(nv) * torch.outer(mu, ym)
+                )
+                gv = inv_sd[:, None] * cxx_v * inv_sd[None, :]
+                rv = inv_sd[:, None] * cxy_v
+                rr = (
+                    myyv
+                    - 2.0 * float((syv * ym).sum().item())
+                    + float(nv) * float((ym * ym).sum().item())
+                )
+                denom = float(nv * t_cols)
+                for pi, sc in enumerate(scales_t):
+                    if sc is None:
+                        gp, rp, gvp, rvp = gram, rhs, gv, rv
+                    else:
+                        gp = sc[:, None] * gram * sc[None, :]
+                        rp = sc[:, None] * rhs
+                        gvp = sc[:, None] * gv * sc[None, :]
+                        rvp = sc[:, None] * rv
+                    evals, evecs = torch.linalg.eigh(gp)
+                    evals = evals.clamp_min(0.0)
+                    proj = evecs.T @ rp
+                    ptp = evecs.T @ gvp @ evecs
+                    ptr = evecs.T @ rvp
+                    for ai, alpha in enumerate(alphas):
+                        c = proj / (evals + alpha)[:, None]
+                        mse = (
+                            float(((ptp @ c) * c).sum().item())
+                            - 2.0 * float((ptr * c).sum().item())
+                            + rr
+                        ) / denom
+                        in_scores[pi, ai] -= mse
+            flat_best = int(np.argmax(in_scores))
+            best_pi, best_ai = divmod(flat_best, n_alphas)
+            if n_alphas > 1 and best_ai in (0, n_alphas - 1):
+                warnings.warn(
+                    'Ridge alpha selected at grid edge; consider widening alphas.',
+                    UserWarning,
+                    stacklevel=4,
+                )
+
+        gram_o, rhs_o, mu_o, ym_o, inv_sd_o = _moments_to_ridge_system(
+            stats, tr_outer, standardize
+        )
+        sc_o = scales_t[best_pi]
+        if sc_o is None:
+            gp_o, rp_o, eff = gram_o, rhs_o, inv_sd_o
+        else:
+            gp_o = sc_o[:, None] * gram_o * sc_o[None, :]
+            rp_o = sc_o[:, None] * rhs_o
+            eff = inv_sd_o * sc_o
+        evals_o, evecs_o = torch.linalg.eigh(gp_o)
+        evals_o = evals_o.clamp_min(0.0)
+        w_std = evecs_o @ ((evecs_o.T @ rp_o) / (evals_o + alphas[best_ai])[:, None])
+        w_raw = eff[:, None] * w_std
+        bias = ym_o - mu_o @ w_raw
+
+        te_np = groups[f]
+        te_t = torch.as_tensor(te_np, dtype=torch.long, device=dev)
+        n_te = int(te_t.shape[0])
+        pred = torch.empty((n_te, t_cols), dtype=torch.float64, device=dev)
+        for s in range(0, n_te, chunk_rows):
+            e = min(s + chunk_rows, n_te)
+            torch.mm(feats[te_t[s:e]].double(), w_raw, out=pred[s:e])
+            pred[s:e].add_(bias)
+        fold_scores_raw.append(per_label_average_precision(targets[te_t], pred))
+        if oof is not None:
+            oof[valid_rows[te_np]] = pred.cpu().numpy()
+    return fold_scores_raw
+
+
 def _run_ridge_cv(
     features: NDArray[np.floating[Any]],
     labels: NDArray[Any],
@@ -723,90 +889,113 @@ def _run_ridge_cv(
             oof = np.full(len(features), -1, dtype=np.int64)
 
     fold_scores_raw: list[NDArray[np.float64]] = []
-    for f, (tr_np, te_np) in enumerate(outer_splits):
-        fx = feats
-        if fold_features is not None:
-            orig_tr = valid_rows[tr_np]
-            fx = torch.as_tensor(
-                fold_features(orig_tr)[valid], dtype=torch.float32, device=dev
+    block_groups: list[NDArray[np.int64]] | None = None
+    if task_type == 'multilabel' and test_mask is None and fold_features is None:
+        block_groups = (
+            outer_groups if outer_groups is not None else [te for _, te in outer_splits]
+        )
+        if len(block_groups) < 3 or any(
+            n_valid - len(g) - len(h) < feats.shape[1]
+            for i, g in enumerate(block_groups)
+            for j, h in enumerate(block_groups)
+            if i != j
+        ):
+            block_groups = None
+
+    if block_groups is not None:
+        assert oof is None or oof.dtype == np.float64
+        fold_scores_raw = _run_multilabel_block_cv(
+            feats, targets, block_groups, valid_rows, alphas, scales_t, standardize, oof
+        )
+    else:
+        for f, (tr_np, te_np) in enumerate(outer_splits):
+            fx = feats
+            if fold_features is not None:
+                orig_tr = valid_rows[tr_np]
+                fx = torch.as_tensor(
+                    fold_features(orig_tr)[valid], dtype=torch.float32, device=dev
+                )
+
+            n_targets = targets.shape[1] if task_type == 'regression' else 1
+            if len(scales_t) == 1 and len(alphas) == 1:
+                chosen_pi = np.zeros(n_targets, dtype=np.int64)
+                chosen_ai = np.zeros(n_targets, dtype=np.int64)
+            else:
+                in_splits = _inner_splits(tr_np, outer_groups, f, folds, seed)
+                in_scores = np.mean(
+                    [
+                        _eval_profiles_alpha_path(
+                            fx,
+                            targets,
+                            class_idx,
+                            torch.as_tensor(in_tr, dtype=torch.long, device=dev),
+                            torch.as_tensor(in_val, dtype=torch.long, device=dev),
+                            alphas,
+                            scales_t,
+                            task_type,
+                            standardize,
+                        )
+                        for in_tr, in_val in in_splits
+                    ],
+                    axis=0,
+                )  # [P, A, T]
+                flat_best = in_scores.reshape(-1, n_targets).argmax(axis=0)
+                chosen_pi, chosen_ai = np.divmod(flat_best, len(alphas))
+                if len(alphas) > 1 and any(
+                    int(ai) in (0, len(alphas) - 1) for ai in chosen_ai
+                ):
+                    warnings.warn(
+                        'Ridge alpha selected at grid edge; consider widening alphas.',
+                        UserWarning,
+                        stacklevel=3,
+                    )
+
+            tr_t = torch.as_tensor(tr_np, dtype=torch.long, device=dev)
+            te_t = torch.as_tensor(te_np, dtype=torch.long, device=dev)
+            pred = _predict_selected(
+                fx,
+                targets,
+                tr_t,
+                te_t,
+                alphas,
+                scales_t,
+                chosen_pi,
+                chosen_ai,
+                task_type,
+                standardize,
+            )
+            c_te = class_idx[te_t] if class_idx is not None else None
+            fold_scores_raw.append(
+                _score_predictions(pred, targets[te_t], c_te, task_type)
             )
 
-        n_targets = targets.shape[1] if task_type == 'regression' else 1
-        if len(scales_t) == 1 and len(alphas) == 1:
-            chosen_pi = np.zeros(n_targets, dtype=np.int64)
-            chosen_ai = np.zeros(n_targets, dtype=np.int64)
-        else:
-            in_splits = _inner_splits(tr_np, outer_groups, f, folds, seed)
-            in_scores = np.mean(
-                [
-                    _eval_profiles_alpha_path(
-                        fx,
-                        targets,
-                        class_idx,
-                        torch.as_tensor(in_tr, dtype=torch.long, device=dev),
-                        torch.as_tensor(in_val, dtype=torch.long, device=dev),
-                        alphas,
-                        scales_t,
-                        task_type,
-                        standardize,
+            if task_type == 'classification' and confusions is not None:
+                assert c_te is not None
+                confusions.append(confusion_matrix(c_te, pred.argmax(dim=1), n_classes))
+            elif task_type == 'regression' and reg_metrics is not None:
+                y_te_np = targets[te_t].cpu().numpy()
+                pred_np_m = pred.cpu().numpy()
+                if multi:
+                    reg_metrics.append(
+                        [
+                            regression_metrics(y_te_np[:, j], pred_np_m[:, j])
+                            for j in range(y_te_np.shape[1])
+                        ]
                     )
-                    for in_tr, in_val in in_splits
-                ],
-                axis=0,
-            )  # [P, A, T]
-            flat_best = in_scores.reshape(-1, n_targets).argmax(axis=0)
-            chosen_pi, chosen_ai = np.divmod(flat_best, len(alphas))
-            if len(alphas) > 1 and any(
-                int(ai) in (0, len(alphas) - 1) for ai in chosen_ai
-            ):
-                warnings.warn(
-                    'Ridge alpha selected at grid edge; consider widening alphas.',
-                    UserWarning,
-                    stacklevel=3,
-                )
+                else:
+                    reg_metrics.append(
+                        regression_metrics(y_te_np[:, 0], pred_np_m[:, 0])
+                    )
 
-        tr_t = torch.as_tensor(tr_np, dtype=torch.long, device=dev)
-        te_t = torch.as_tensor(te_np, dtype=torch.long, device=dev)
-        pred = _predict_selected(
-            fx,
-            targets,
-            tr_t,
-            te_t,
-            alphas,
-            scales_t,
-            chosen_pi,
-            chosen_ai,
-            task_type,
-            standardize,
-        )
-        c_te = class_idx[te_t] if class_idx is not None else None
-        fold_scores_raw.append(_score_predictions(pred, targets[te_t], c_te, task_type))
-
-        if task_type == 'classification' and confusions is not None:
-            assert c_te is not None
-            confusions.append(confusion_matrix(c_te, pred.argmax(dim=1), n_classes))
-        elif task_type == 'regression' and reg_metrics is not None:
-            y_te_np = targets[te_t].cpu().numpy()
-            pred_np_m = pred.cpu().numpy()
-            if multi:
-                reg_metrics.append(
-                    [
-                        regression_metrics(y_te_np[:, j], pred_np_m[:, j])
-                        for j in range(y_te_np.shape[1])
-                    ]
-                )
-            else:
-                reg_metrics.append(regression_metrics(y_te_np[:, 0], pred_np_m[:, 0]))
-
-        if oof is not None:
-            orig_te = valid_rows[te_np]
-            if task_type == 'regression':
-                pred_np = pred.cpu().numpy()
-                oof[orig_te] = pred_np if multi else pred_np[:, 0]
-            elif task_type == 'multilabel':
-                oof[orig_te] = pred.cpu().numpy()
-            else:
-                oof[orig_te] = pred.argmax(dim=1).cpu().numpy().astype(np.int64)
+            if oof is not None:
+                orig_te = valid_rows[te_np]
+                if task_type == 'regression':
+                    pred_np = pred.cpu().numpy()
+                    oof[orig_te] = pred_np if multi else pred_np[:, 0]
+                elif task_type == 'multilabel':
+                    oof[orig_te] = pred.cpu().numpy()
+                else:
+                    oof[orig_te] = pred.argmax(dim=1).cpu().numpy().astype(np.int64)
 
     fold_out: list[float | NDArray[np.float64]]
     if task_type == 'multilabel':
