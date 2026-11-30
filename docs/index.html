@@ -1807,10 +1807,10 @@
       };
 
       const REG_METRICS = {
-        r2: { key: 'r2', short: 'R\u00B2', label: 'R\u00B2', full: 'R\u00B2 (floored at -1.0)', lowerIsBetter: false },
-        spearman_r: { key: 'spearman_r', short: 'Spearman \u03C1', label: 'Spearman \u03C1', full: 'Spearman \u03C1', lowerIsBetter: false },
-        pearson_r: { key: 'pearson_r', short: 'Pearson r', label: 'Pearson r', full: 'Pearson r', lowerIsBetter: false },
-        nmae: { key: 'nmae', short: 'NMAE', label: 'NMAE', full: 'Normalized MAE (lower is better)', lowerIsBetter: true },
+        r2: { key: 'r2', short: 'R\u00B2', col: 'R\u00B2', label: 'R\u00B2', full: 'R\u00B2 (floored at -1.0)', lowerIsBetter: false },
+        spearman_r: { key: 'spearman_r', short: 'Spearman \u03C1', col: '\u03C1', label: 'Spearman \u03C1', full: 'Spearman \u03C1', lowerIsBetter: false },
+        pearson_r: { key: 'pearson_r', short: 'Pearson r', col: 'r', label: 'Pearson r', full: 'Pearson r', lowerIsBetter: false },
+        nmae: { key: 'nmae', short: 'NMAE', col: 'NMAE', label: 'NMAE', full: 'Normalized MAE (lower is better)', lowerIsBetter: true },
       };
 
       function activeClsMeta() {
@@ -1829,11 +1829,12 @@
         const thReg = document.getElementById('th-reg-label');
         const thEnv = document.getElementById('th-env-label');
         const thSocio = document.getElementById('th-socio-label');
+        const regSym = `<span style="text-transform:none">${regMeta.col}</span>`;
         if (thCls) thCls.textContent = `Overall Cls ${clsMeta.short}`;
         if (thLand) thLand.textContent = `Land ${clsMeta.short}`;
-        if (thReg) thReg.textContent = `Overall Reg ${regMeta.short}`;
-        if (thEnv) thEnv.textContent = `Env ${regMeta.short}`;
-        if (thSocio) thSocio.textContent = `Socio ${regMeta.short}`;
+        if (thReg) thReg.innerHTML = `Overall Reg ${regSym}`;
+        if (thEnv) thEnv.innerHTML = `Env ${regSym}`;
+        if (thSocio) thSocio.innerHTML = `Socio ${regSym}`;
         document
           .querySelectorAll('[data-decay-metric="cls"], [data-shift-metric="cls"], [data-res-metric="cls"]')
           .forEach((btn) => {
@@ -3534,10 +3535,11 @@
 
         // Canonical ranking by coarsest spatial split (or last valid point)
         const isRank = metric === 'rank';
+        const isLowerBetter = isRank || (metric === 'reg' && activeRegMeta().lowerIsBetter);
         series.sort((a, b) => {
-          const va = a.coarsestVal ?? (isRank ? 999 : -999);
-          const vb = b.coarsestVal ?? (isRank ? 999 : -999);
-          return isRank ? va - vb : vb - va;
+          const va = a.coarsestVal ?? (isLowerBetter ? 999 : -999);
+          const vb = b.coarsestVal ?? (isLowerBetter ? 999 : -999);
+          return isLowerBetter ? va - vb : vb - va;
         });
 
         return {
@@ -3655,6 +3657,7 @@
         el.decaySubtitle.textContent = `${metricNames[metric]} across ${matchedDatasets.size} matched dataset${matchedDatasets.size === 1 ? '' : 's'} (${splits.map((s) => s.shortLabel).join(' \u2192 ')})`;
 
         const best = series[0];
+        const isLowerBetter = isRank || (metric === 'reg' && regMeta.lowerIsBetter);
         const coarsestLabel = coarsestSpatial ? coarsestSpatial.label : splits[splits.length - 1].label;
         const avgDrop = meanArr(series.map((s) => s.absDrop).filter((v) => v !== null));
         const bestRet = series
@@ -3667,6 +3670,19 @@
             `(mean rank <span class="hl-mint">#${best.coarsestVal !== null ? best.coarsestVal.toFixed(2) : '\u2014'}</span>)</strong>` +
             ` across ${matchedDatasets.size} matched dataset${matchedDatasets.size === 1 ? '' : 's'}. ` +
             `Top curves stay near rank #1 as spatial block distance increases; rising curves indicate spatial overfitting.`;
+        } else if (isLowerBetter) {
+          const smallestInc = series
+            .filter((s) => s.absDrop !== null)
+            .sort((a, b) => a.absDrop - b.absDrop)[0];
+          const incPart = avgDrop !== null ? `Average error change from Random to ${escapeHtml(coarsestLabel)} is <span class="hl-amber">${fmtSigned(avgDrop, 3)}</span>` : '';
+          const bestIncPart = smallestInc
+            ? `; smallest error increase is <span class="hl-cyan">${escapeHtml(smallestInc.display_name)}</span> (${fmtSigned(smallestInc.absDrop, 3)}).`
+            : '.';
+          el.decayTakeaway.innerHTML =
+            `<strong>${escapeHtml(best.display_name)} leads at ${escapeHtml(coarsestLabel)} ` +
+            `(lowest ${escapeHtml(regMeta.short)} <span class="hl-mint">${fmtScore(best.coarsestVal)}</span>)</strong>` +
+            ` across ${matchedDatasets.size} matched dataset${matchedDatasets.size === 1 ? '' : 's'}. ` +
+            `${incPart}${bestIncPart}`;
         } else {
           const retStr = best.retention !== null ? `, ${best.retention.toFixed(1)}% retention` : '';
           const dropPart = avgDrop !== null ? `Average drop from Random to ${escapeHtml(coarsestLabel)} is <span class="hl-amber">${fmtSigned(avgDrop, 3)}</span>` : '';
@@ -3744,7 +3760,7 @@
         // Axis titles
         svg += `<text class="axis-title" x="${(pad.left + plotW / 2).toFixed(2)}" y="${H - 6}" text-anchor="middle">Spatial Holdout Grid Cell Size</text>`;
         svg += `<text class="axis-title" x="15" y="${(pad.top + plotH / 2).toFixed(2)}" text-anchor="middle" transform="rotate(-90 15 ${(pad.top + plotH / 2).toFixed(2)})">${escapeHtml(
-          isRank ? 'Mean Rank (#1 = best)' : metric === 'reg' ? `Mean Regression ${regMeta.short}` : metric === 'cls' ? `Mean Classification ${clsMeta.short}` : 'Mean Score'
+          isRank ? 'Mean Rank (#1 = best)' : metric === 'reg' ? `Mean Regression ${regMeta.short}${regMeta.lowerIsBetter ? ' (lower is better)' : ''}` : metric === 'cls' ? `Mean Classification ${clsMeta.short}` : 'Mean Score'
         )}</text>`;
 
         // Crosshair line (hidden by default, moved dynamically on hover)
@@ -3944,8 +3960,8 @@
           ${randSplit ? `<th class="${sortCol === 'random' ? 'sorted' : ''}" data-decay-sort="random">Random (0&deg;) <span class="sort-arrow">${arrowFor('random')}</span></th>` : ''}
           ${showFinest ? `<th class="${sortCol === 'finest' ? 'sorted' : ''}" data-decay-sort="finest">${escapeHtml(finestSpatial.label)} <span class="sort-arrow">${arrowFor('finest')}</span></th>` : ''}
           <th class="${sortCol === 'coarsest' ? 'sorted' : ''}" data-decay-sort="coarsest">${escapeHtml(coarsestLabel)} <span class="sort-arrow">${arrowFor('coarsest')}</span></th>
-          <th class="${sortCol === 'absDrop' ? 'sorted' : ''}" data-decay-sort="absDrop">${isRank ? 'Rank \u0394' : 'Drop (\u0394)'} <span class="sort-arrow">${arrowFor('absDrop')}</span><span class="th-sub">coarsest &minus; rand</span></th>
-          ${!isRank ? `<th class="${sortCol === 'retention' ? 'sorted' : ''}" data-decay-sort="retention">Retention % <span class="sort-arrow">${arrowFor('retention')}</span><span class="th-sub">spatial / rand</span></th>` : ''}
+          <th class="${sortCol === 'absDrop' ? 'sorted' : ''}" data-decay-sort="absDrop">${isRank ? 'Rank \u0394' : isLowerBetter ? 'Error \u0394' : 'Drop (\u0394)'} <span class="sort-arrow">${arrowFor('absDrop')}</span><span class="th-sub">coarsest &minus; rand</span></th>
+          ${!isLowerBetter ? `<th class="${sortCol === 'retention' ? 'sorted' : ''}" data-decay-sort="retention">Retention % <span class="sort-arrow">${arrowFor('retention')}</span><span class="th-sub">spatial / rand</span></th>` : ''}
           <th class="${sortCol === 'slope' ? 'sorted' : ''}" data-decay-sort="slope">Decay Slope <span class="sort-arrow">${arrowFor('slope')}</span><span class="th-sub">per log2 deg</span></th>
         </tr>`;
 
@@ -3957,7 +3973,7 @@
             } else {
               state.decay.sortCol = k;
               const ascDefault =
-                k === 'model_name' || k === 'method' || (isRank && ['random', 'finest', 'coarsest', 'absDrop', 'slope'].includes(k));
+                k === 'model_name' || k === 'method' || (isLowerBetter && ['random', 'finest', 'coarsest', 'absDrop', 'slope'].includes(k));
               state.decay.sortDir = ascDefault ? 'asc' : 'desc';
             }
             renderDecayView();
@@ -3974,10 +3990,14 @@
               : `<span class="pin-btn" title="Click to pin on chart" style="opacity:0.45;"></span>`;
             const dropCls = isRank
               ? deltaClass(r.absDrop, false, -1.0, -3.5)
-              : deltaClass(r.absDrop, true, -0.05, -0.15);
+              : isLowerBetter
+                ? deltaClass(r.absDrop, false, -0.05, -0.15)
+                : deltaClass(r.absDrop, true, -0.05, -0.15);
             const slopeCls = isRank
               ? deltaClass(r.slope, false, -0.5, -2.0)
-              : deltaClass(r.slope, true, -0.02, -0.06);
+              : isLowerBetter
+                ? deltaClass(r.slope, false, -0.02, -0.06)
+                : deltaClass(r.slope, true, -0.02, -0.06);
             return `<tr class="row-clickable ${isPinned ? 'row-pinned' : ''}" data-row-entry="${escapeHtml(r.entry_key)}">
               <td class="left">${pinHtml}</td>
               <td class="left"><span class="model-name" title="${escapeHtml(r.model_name)}">${escapeHtml(r.display_name)}</span></td>
@@ -3986,7 +4006,7 @@
               ${showFinest ? `<td>${fmtVal(r.finestVal)}</td>` : ''}
               <td style="font-weight:600;">${fmtVal(r.coarsestVal)}</td>
               <td class="${dropCls}">${fmtSigned(r.absDrop, isRank ? 2 : 4)}</td>
-              ${!isRank ? `<td>${fmtPct(r.retention)}</td>` : ''}
+              ${!isLowerBetter ? `<td>${fmtPct(r.retention)}</td>` : ''}
               <td class="${slopeCls}">${fmtSigned(r.slope, isRank ? 2 : 4)}</td>
             </tr>`;
           })
@@ -4120,16 +4140,23 @@
         el.shiftSpatialCount.textContent = `${points.length} configs \u00B7 n=${sharedDs.size}`;
 
         // Takeaway
-        const bestSp = points.slice().sort((a, b) => b.spatial - a.spatial)[0];
-        const leastDrop = points
-          .filter((p) => p.spatial > 0.2)
-          .sort((a, b) => b.delta - a.delta)[0] || bestSp;
+        const isLowerBetter = metric === 'reg' && activeRegMeta().lowerIsBetter;
+        const bestSp = points.slice().sort((a, b) => (isLowerBetter ? a.spatial - b.spatial : b.spatial - a.spatial))[0];
+        const leastDrop = isLowerBetter
+          ? points.slice().sort((a, b) => a.delta - b.delta)[0] || bestSp
+          : points
+              .filter((p) => p.spatial > 0.2)
+              .sort((a, b) => b.delta - a.delta)[0] || bestSp;
         const meanDelta = meanArr(points.map((p) => p.delta));
-        el.shiftSpatialTakeaway.innerHTML =
-          `<strong>${escapeHtml(bestSp.display_name)} achieves highest ${escapeHtml(targetSp.label)} score ` +
-          `(<span class="hl-mint">${fmtScore(bestSp.spatial)}</span> vs. ${fmtScore(bestSp.random)} Random, \u0394 ${fmtSigned(bestSp.delta, 3)})</strong>. ` +
-          `Mean shift across ${points.length} configs is <span class="hl-amber">${fmtSigned(meanDelta, 3)}</span>; ` +
-          `smallest drop among strong models: <span class="hl-cyan">${escapeHtml(leastDrop.display_name)}</span> (${fmtSigned(leastDrop.delta, 3)}).`;
+        el.shiftSpatialTakeaway.innerHTML = isLowerBetter
+          ? `<strong>${escapeHtml(bestSp.display_name)} achieves lowest ${escapeHtml(targetSp.label)} ${escapeHtml(activeRegMeta().short)} ` +
+            `(<span class="hl-mint">${fmtScore(bestSp.spatial)}</span> vs. ${fmtScore(bestSp.random)} Random, \u0394 ${fmtSigned(bestSp.delta, 3)})</strong>. ` +
+            `Mean error shift across ${points.length} configs is <span class="hl-amber">${fmtSigned(meanDelta, 3)}</span>; ` +
+            `smallest error increase: <span class="hl-cyan">${escapeHtml(leastDrop.display_name)}</span> (${fmtSigned(leastDrop.delta, 3)}).`
+          : `<strong>${escapeHtml(bestSp.display_name)} achieves highest ${escapeHtml(targetSp.label)} score ` +
+            `(<span class="hl-mint">${fmtScore(bestSp.spatial)}</span> vs. ${fmtScore(bestSp.random)} Random, \u0394 ${fmtSigned(bestSp.delta, 3)})</strong>. ` +
+            `Mean shift across ${points.length} configs is <span class="hl-amber">${fmtSigned(meanDelta, 3)}</span>; ` +
+            `smallest drop among strong models: <span class="hl-cyan">${escapeHtml(leastDrop.display_name)}</span> (${fmtSigned(leastDrop.delta, 3)}).`;
 
         // --- Build Equal-Aspect Parity SVG Scatter ---
         const W = 580;
@@ -4908,7 +4935,7 @@
 
         const metricLbl =
           metric === 'reg'
-            ? `Regression ${activeRegMeta().short}`
+            ? `Regression ${activeRegMeta().short}${activeRegMeta().lowerIsBetter ? ' (lower is better)' : ''}`
             : metric === 'cls'
               ? `Classification ${activeClsMeta().short}`
               : metric === 'rank'
@@ -4918,11 +4945,12 @@
         el.domainResSubtitle.textContent = `${sp ? sp.label : ''} \u00B7 ${pts.length} configs with semivariogram half-sill measurements`;
 
         // Correlation between log10(half_sill_km) and performance
+        const isLowerBetter = isRank || (metric === 'reg' && activeRegMeta().lowerIsBetter);
         const logXs = pts.map((p) => Math.log10(p.halfSillKm));
         const ys = pts.map((p) => p.yVal);
         const rho = spearmanCorr(logXs, ys);
         const rPear = pearsonCorr(logXs, ys);
-        const bestPt = pts.slice().sort((a, b) => (isRank ? a.yVal - b.yVal : b.yVal - a.yVal))[0];
+        const bestPt = pts.slice().sort((a, b) => (isLowerBetter ? a.yVal - b.yVal : b.yVal - a.yVal))[0];
         const finestRes = pts.slice().sort((a, b) => a.halfSillKm - b.halfSillKm)[0];
 
         const gridKm = sp && sp.split === 'spatial' && sp.cellDeg > 0 ? sp.cellDeg * 111.32 : null;
@@ -4996,7 +5024,7 @@
         svg += `<text class="axis-title" x="15" y="${(pad.top + plotH / 2).toFixed(2)}" text-anchor="middle" transform="rotate(-90 15 ${(pad.top + plotH / 2).toFixed(2)})">${escapeHtml(metricLbl)}</text>`;
 
         // Choose notable points for direct labels
-        const byPerf = pts.slice().sort((a, b) => (isRank ? a.yVal - b.yVal : b.yVal - a.yVal));
+        const byPerf = pts.slice().sort((a, b) => (isLowerBetter ? a.yVal - b.yVal : b.yVal - a.yVal));
         const byScale = pts.slice().sort((a, b) => a.halfSillKm - b.halfSillKm);
         const labelSet = new Set();
         byPerf.slice(0, 5).forEach((p) => labelSet.add(p.entry_key));
