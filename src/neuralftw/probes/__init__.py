@@ -25,6 +25,7 @@ from .metrics import (
     classification_metrics_from_cm,
     confusion_matrix,
     load_sparse_cm,
+    regression_metrics,
     save_sparse_cm,
 )
 from .spatial import idw_probe_score, kriging_probe_score
@@ -65,6 +66,7 @@ __all__ = (
     'mlp_probe_score',
     'power_penalty_weights',
     'random_fold_ids',
+    'regression_metrics',
     'save_sparse_cm',
     'spatial_fold_ids',
     'urban_rural_tags',

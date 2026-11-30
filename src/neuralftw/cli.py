@@ -236,6 +236,12 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=('accuracy', 'balanced_accuracy', 'macro_f1', 'cohen_kappa'),
         help="Classification metric column to aggregate (default: 'accuracy').",
     )
+    lb_parser.add_argument(
+        '--reg-metric',
+        default='r2',
+        choices=('r2', 'spearman_r', 'pearson_r', 'nmae'),
+        help="Regression metric column to aggregate (default: 'r2').",
+    )
 
     return parser
 
@@ -386,7 +392,11 @@ def _cmd_leaderboard(args: argparse.Namespace) -> int:
 
     try:
         ranks, metrics = summarize_results(
-            args.csv, method=args.method, split=args.split, cls_metric=args.cls_metric
+            args.csv,
+            method=args.method,
+            split=args.split,
+            cls_metric=args.cls_metric,
+            reg_metric=args.reg_metric,
         )
     except (FileNotFoundError, ValueError) as err:
         raise ConfigError(str(err)) from err

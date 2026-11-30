@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 from torch import Tensor
 
 from .._utils import float64_device, resolve_device
-from .metrics import confusion_matrix
+from .metrics import confusion_matrix, regression_metrics
 from .splits import random_fold_ids
 
 RIDGE_ALPHAS: tuple[float, ...] = tuple(
@@ -625,6 +625,7 @@ def _run_ridge_cv(
     scale_vectors: list[NDArray[np.float64] | None],
     standardize: bool,
     confusions: list[NDArray[np.int64]] | None,
+    reg_metrics: list[Any] | None,
     fold_features: Callable[[NDArray[np.int64]], NDArray[np.floating[Any]]] | None,
     return_oof: bool,
 ) -> (
@@ -750,6 +751,18 @@ def _run_ridge_cv(
         if task_type == 'classification' and confusions is not None:
             assert c_te is not None
             confusions.append(confusion_matrix(c_te, pred.argmax(dim=1), n_classes))
+        elif task_type == 'regression' and reg_metrics is not None:
+            y_te_np = targets[te_t].cpu().numpy()
+            pred_np_m = pred.cpu().numpy()
+            if multi:
+                reg_metrics.append(
+                    [
+                        regression_metrics(y_te_np[:, j], pred_np_m[:, j])
+                        for j in range(y_te_np.shape[1])
+                    ]
+                )
+            else:
+                reg_metrics.append(regression_metrics(y_te_np[:, 0], pred_np_m[:, 0]))
 
         if oof is not None:
             orig_te = valid_rows[te_np]
@@ -789,6 +802,7 @@ def linear_probe_score(
     penalty_weights: NDArray[np.floating[Any]] | None = None,
     standardize: bool = True,
     confusions: list[NDArray[np.int64]] | None = None,
+    reg_metrics: list[Any] | None = None,
     fold_features: Callable[[NDArray[np.int64]], NDArray[np.floating[Any]]]
     | None = None,
     return_oof: Literal[False] = False,
@@ -810,6 +824,7 @@ def linear_probe_score(
     penalty_weights: NDArray[np.floating[Any]] | None = None,
     standardize: bool = True,
     confusions: list[NDArray[np.int64]] | None = None,
+    reg_metrics: list[Any] | None = None,
     fold_features: Callable[[NDArray[np.int64]], NDArray[np.floating[Any]]]
     | None = None,
     return_oof: Literal[True],
@@ -834,6 +849,7 @@ def linear_probe_score(
     penalty_weights: NDArray[np.floating[Any]] | None = None,
     standardize: bool = True,
     confusions: list[NDArray[np.int64]] | None = None,
+    reg_metrics: list[Any] | None = None,
     fold_features: Callable[[NDArray[np.int64]], NDArray[np.floating[Any]]]
     | None = None,
     return_oof: bool = False,
@@ -873,6 +889,8 @@ def linear_probe_score(
             with ``std <= 1e-4``.
         confusions: Optional list populated with one ``[C, C]`` confusion matrix per
             scored outer fold (classification only).
+        reg_metrics: Optional list populated with per-fold regression metric dicts
+            (or lists of dicts for multi-target regression).
         fold_features: Optional callable mapping outer training row indices to a
             replacement ``(N, D')`` feature matrix (e.g. inductive fold-fit PCA).
         return_oof: Whether to also return out-of-fold predictions aligned to *features*.
@@ -908,6 +926,7 @@ def linear_probe_score(
         scale_vectors=[scale_vec],
         standardize=standardize,
         confusions=confusions,
+        reg_metrics=reg_metrics,
         fold_features=fold_features,
         return_oof=return_oof,
     )
@@ -929,6 +948,7 @@ def chunked_probe_score(
     boundaries: tuple[int, ...] = MRL_BOUNDARIES,
     standardize: bool = True,
     confusions: list[NDArray[np.int64]] | None = None,
+    reg_metrics: list[Any] | None = None,
     return_oof: Literal[False] = False,
 ) -> tuple[float | NDArray[np.float64], list[float | NDArray[np.float64]]]: ...
 
@@ -949,6 +969,7 @@ def chunked_probe_score(
     boundaries: tuple[int, ...] = MRL_BOUNDARIES,
     standardize: bool = True,
     confusions: list[NDArray[np.int64]] | None = None,
+    reg_metrics: list[Any] | None = None,
     return_oof: Literal[True],
 ) -> tuple[
     float | NDArray[np.float64],
@@ -972,6 +993,7 @@ def chunked_probe_score(
     boundaries: tuple[int, ...] = MRL_BOUNDARIES,
     standardize: bool = True,
     confusions: list[NDArray[np.int64]] | None = None,
+    reg_metrics: list[Any] | None = None,
     return_oof: bool = False,
 ) -> (
     tuple[float | NDArray[np.float64], list[float | NDArray[np.float64]]]
@@ -1001,6 +1023,8 @@ def chunked_probe_score(
         boundaries: Strictly increasing positive integer chunk boundaries.
         standardize: Whether to z-score features per training fold.
         confusions: Optional list populated with per-fold confusion matrices.
+        reg_metrics: Optional list populated with per-fold regression metric dicts
+            (or lists of dicts for multi-target regression).
         return_oof: Whether to also return out-of-fold predictions.
 
     Returns:
@@ -1035,6 +1059,7 @@ def chunked_probe_score(
         scale_vectors=scale_vectors,
         standardize=standardize,
         confusions=confusions,
+        reg_metrics=reg_metrics,
         fold_features=None,
         return_oof=return_oof,
     )

@@ -252,7 +252,7 @@ class TestCLICoordAndDryRun:
         assert 'Wrote 1 result row(s)' in capsys.readouterr().out
         assert out_csv.exists()
 
-        # Run leaderboard subcommand on the produced CSV (with --cls-metric flag)
+        # Run leaderboard subcommand on the produced CSV (with --cls-metric and --reg-metric)
         rc_lb = main(
             [
                 'leaderboard',
@@ -263,6 +263,8 @@ class TestCLICoordAndDryRun:
                 'random',
                 '--cls-metric',
                 'balanced_accuracy',
+                '--reg-metric',
+                'spearman_r',
             ]
         )
         assert rc_lb == 0

@@ -21,6 +21,8 @@ VALID_CLS_METRICS: tuple[str, ...] = (
     'cohen_kappa',
 )
 
+VALID_REG_METRICS: tuple[str, ...] = ('r2', 'spearman_r', 'pearson_r', 'nmae')
+
 MODEL_DISPLAY_NAMES: dict[str, str] = {
     'aef': 'AlphaEarth',
     'climplicit': 'Climplicit',
@@ -89,29 +91,38 @@ def format_model_name(model_name: str, method: str | None = None) -> str:
     return MODEL_DISPLAY_NAMES.get(model_name, model_name)
 
 
-def bench_scores(df: pd.DataFrame, *, cls_metric: str = 'accuracy') -> pd.DataFrame:
+def bench_scores(
+    df: pd.DataFrame, *, cls_metric: str = 'accuracy', reg_metric: str = 'r2'
+) -> pd.DataFrame:
     """Collapse per-task results to one score per ``(model_name, dataset)``.
 
     Floors regression :math:`R^2` metrics (``metric_name == 'r2'``) at
-    :data:`~neuralftw.coordbench.taxonomy.R2_FLOOR` before averaging across tasks
-    within each dataset.
+    :data:`~neuralftw.coordbench.taxonomy.R2_FLOOR` when ``reg_metric == 'r2'``
+    before averaging across tasks within each dataset.
 
     Args:
         df: Result table with columns ``model_name``, ``dataset``, ``metric_name``,
             and ``metric_value``.
         cls_metric: Classification metric column to aggregate for classification
             rows (one of :data:`VALID_CLS_METRICS`; defaults to ``'accuracy'``).
+        reg_metric: Regression metric column to aggregate for regression rows
+            (one of :data:`VALID_REG_METRICS`; defaults to ``'r2'``).
 
     Returns:
         Aggregated DataFrame with columns ``model_name``, ``dataset``, ``score``, and
-        ``family``.
+        ``family`` (plus ``lower_is_better`` when ``reg_metric == 'nmae'``).
 
     Raises:
-        ValueError: If *cls_metric* is invalid or required columns are missing.
+        ValueError: If *cls_metric* or *reg_metric* is invalid or required columns
+            are missing.
     """
     if cls_metric not in VALID_CLS_METRICS:
         raise ValueError(
             f'Invalid cls_metric {cls_metric!r}; expected one of {VALID_CLS_METRICS}.'
+        )
+    if reg_metric not in VALID_REG_METRICS:
+        raise ValueError(
+            f'Invalid reg_metric {reg_metric!r}; expected one of {VALID_REG_METRICS}.'
         )
     missing = sorted(_REQUIRED_SCORE_COLS - set(df.columns))
     if missing:
@@ -129,13 +140,24 @@ def bench_scores(df: pd.DataFrame, *, cls_metric: str = 'accuracy') -> pd.DataFr
                 alt_vals.notna(), copied.loc[is_cls, 'metric_value']
             )
     is_r2 = copied['metric_name'] == 'r2'
-    copied.loc[is_r2, 'metric_value'] = copied.loc[is_r2, 'metric_value'].clip(
-        lower=R2_FLOOR
-    )
+    if reg_metric == 'r2':
+        copied.loc[is_r2, 'metric_value'] = copied.loc[is_r2, 'metric_value'].clip(
+            lower=R2_FLOOR
+        )
+    elif is_r2.any():
+        if reg_metric not in copied.columns:
+            raise ValueError(f'Missing regression metric column {reg_metric!r}.')
+        alt_reg = copied.loc[is_r2, reg_metric]
+        copied.loc[is_r2, 'metric_value'] = alt_reg.where(
+            alt_reg.notna(), copied.loc[is_r2, 'metric_value']
+        )
     scores = copied.groupby(['model_name', 'dataset'], as_index=False).agg(
         score=('metric_value', 'mean')
     )
     scores['family'] = scores['dataset'].map(family_of)
+    if reg_metric == 'nmae':
+        reg_datasets = set(copied.loc[is_r2, 'dataset'].unique())
+        scores['lower_is_better'] = scores['dataset'].isin(reg_datasets)
     return scores
 
 
@@ -158,7 +180,11 @@ def leaderboard(scores: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     if scores.empty:
         raise ValueError('No benchmark scores to aggregate.')
     ranked = scores.copy()
-    ranked['rank'] = ranked.groupby('dataset')['score'].rank(
+    if 'lower_is_better' in ranked.columns:
+        rank_val = ranked['score'].where(~ranked['lower_is_better'], -ranked['score'])
+    else:
+        rank_val = ranked['score']
+    ranked['rank'] = rank_val.groupby(ranked['dataset']).rank(
         ascending=False, method='average'
     )
     models = sorted(ranked['model_name'].unique())
@@ -186,6 +212,7 @@ def summarize_results(
     split: str | None = None,
     display_names: bool = True,
     cls_metric: str = 'accuracy',
+    reg_metric: str = 'r2',
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Read a CoordBench results CSV and build rank and metric leaderboards.
 
@@ -199,6 +226,8 @@ def summarize_results(
             (e.g. ``'mind-3072'`` -> ``'MIND-Full'`` or ``'MIND+CP'``).
         cls_metric: Classification metric column to aggregate for classification
             rows (one of :data:`VALID_CLS_METRICS`; defaults to ``'accuracy'``).
+        reg_metric: Regression metric column to aggregate for regression rows
+            (one of :data:`VALID_REG_METRICS`; defaults to ``'r2'``).
 
     Returns:
         Tuple ``(ranks, metrics)`` DataFrames from :func:`leaderboard`.
@@ -233,13 +262,16 @@ def summarize_results(
             for name, m in zip(filtered['model_name'], filtered['method'], strict=True)
         ]
 
-    return leaderboard(bench_scores(filtered, cls_metric=cls_metric))
+    return leaderboard(
+        bench_scores(filtered, cls_metric=cls_metric, reg_metric=reg_metric)
+    )
 
 
 __all__ = (
     'METHOD_DISPLAY_OVERRIDES',
     'MODEL_DISPLAY_NAMES',
     'VALID_CLS_METRICS',
+    'VALID_REG_METRICS',
     'bench_scores',
     'format_model_name',
     'leaderboard',
