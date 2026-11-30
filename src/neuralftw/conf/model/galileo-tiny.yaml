@@ -1,0 +1,6 @@
+name: galileo-tiny
+target: neuralftw.models.galileo.GalileoLocationEncoder
+kwargs:
+  weights: TINY
+  use_decoder: false
+description: Galileo Tiny pretrained EO foundation model location-only encoder (192-d).

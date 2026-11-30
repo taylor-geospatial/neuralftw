@@ -1,0 +1,5 @@
+name: terramind-base
+target: neuralftw.models.terramind.TerraMindLocationEncoder
+kwargs:
+  weights: BASE
+description: TerraMind v1.0 Base pretrained multimodal EO foundation model coords-only encoder (768-d).
