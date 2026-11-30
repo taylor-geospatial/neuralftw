@@ -5,8 +5,10 @@
 
 import numpy as np
 import pytest
+import torch
 
 from neuralftw.probes import gbm_probe_score, matern_probe_score, rfsi_probe_score
+from neuralftw.probes.baselines import _float64_device
 from neuralftw.probes.splits import spatial_fold_ids
 
 
@@ -81,6 +83,8 @@ class TestMaternProbeScore:
             matern_probe_score(
                 np.array([0.0]), np.array([0.0]), np.array([1.0]), n_landmarks=1
             )
+        assert _float64_device(torch.device('mps')) == torch.device('cpu')
+        assert _float64_device(torch.device('cpu')) == torch.device('cpu')
 
 
 class TestGBMProbeScore:

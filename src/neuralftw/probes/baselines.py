@@ -85,11 +85,17 @@ def _matern_kernel(
     return (1.0 + s + (s * s) / 3.0) * torch.exp(-s)
 
 
+def _float64_device(dev: torch.device) -> torch.device:
+    """Return *dev* if it supports float64 (CPU/CUDA), else CPU (for MPS)."""
+    return torch.device('cpu') if dev.type == 'mps' else dev
+
+
 def _nystrom_inv_sqrt(
     d_mm: torch.Tensor, lengthscale_km: float, nu: float, dev: torch.device
 ) -> torch.Tensor:
-    """Compute ``(K_MM + eps I)^{-1/2}`` in float64 on CPU and move to *dev*."""
-    k_mm = _matern_kernel(d_mm, lengthscale_km, nu).cpu().double()
+    """Compute ``(K_MM + eps I)^{-1/2}`` in float64 and cast back to float32."""
+    sdev = _float64_device(dev)
+    k_mm = _matern_kernel(d_mm, lengthscale_km, nu).to(sdev).to(torch.float64)
     k_mm.diagonal().add_(1e-5)
     eigvals, eigvecs = torch.linalg.eigh(k_mm)
     inv_sqrt = (eigvecs * eigvals.clamp_min(1e-6).rsqrt().unsqueeze(0)) @ eigvecs.T
@@ -110,9 +116,10 @@ def _ridge_solve_batch(
     y_mu = y_tr.mean(dim=0, keepdim=True)
     yc = y_tr - y_mu
     n_tr, d_dim = xa.shape
-    xtx = (xa.T @ xa).cpu().double()
-    xty = (xa.T @ yc).cpu().double()
-    eye = torch.eye(d_dim, dtype=torch.float64)
+    sdev = _float64_device(xa.device)
+    xtx = (xa.T @ xa).to(sdev).to(torch.float64)
+    xty = (xa.T @ yc).to(sdev).to(torch.float64)
+    eye = torch.eye(d_dim, device=sdev, dtype=torch.float64)
     preds: list[torch.Tensor] = []
     for alpha in alphas:
         w = torch.linalg.solve(xtx + (alpha * n_tr) * eye, xty).to(
@@ -182,12 +189,35 @@ def matern_probe_score(
     confusions: list[NDArray[np.int64]] | None = None,
     reg_metrics: list[dict[str, float]] | None = None,
 ) -> tuple[float, list[float]]:
-    """Evaluate data-adaptive Spherical Matern Nystrom Kernel Ridge with SH-3 drift.
+    r"""Evaluate data-adaptive Spherical Matern Nystrom Kernel Ridge with SH-3 drift.
 
     Inside each outer fold, samples up to *n_landmarks* training coordinates,
     selects ``(nu, lengthscale_km, alpha)`` via nested inner validation on exact
     great-circle geodesic Matern covariance features augmented with degree-3
     spherical harmonic drift, and evaluates primal Ridge on the test fold.
+
+    If you use this baseline in your research, please cite:
+
+    .. code-block:: bibtex
+
+        @inproceedings{williams2000nystrom,
+            title={Using the {Nystr{\"o}m} Method to Speed Up Kernel Machines},
+            author={Williams, Christopher K. I. and Seeger, Matthias},
+            booktitle={Advances in Neural Information Processing Systems},
+            volume={13},
+            pages={682--688},
+            year={2000}
+        }
+
+        @article{guinness2016isotropic,
+            title={Isotropic covariance functions on spheres: Some properties and modeling considerations},
+            author={Guinness, Joseph and Fuentes, Montserrat},
+            journal={Journal of Multivariate Analysis},
+            volume={143},
+            pages={143--152},
+            year={2016},
+            doi={10.1016/j.jmva.2015.08.018}
+        }
 
     Args:
         lat: One-dimensional array of latitudes in degrees.
@@ -342,9 +372,9 @@ def gbm_probe_score(
     *,
     task_type: str = 'regression',
     n_axes: int = 16,
-    max_iter: int = 200,
-    learning_rate: float = 0.05,
-    max_leaf_nodes: int = 63,
+    max_iter: int = 150,
+    learning_rate: float = 0.1,
+    max_leaf_nodes: int = 31,
     min_samples_leaf: int = 20,
     folds: int = 5,
     seed: int = 0,
@@ -353,12 +383,35 @@ def gbm_probe_score(
     confusions: list[NDArray[np.int64]] | None = None,
     reg_metrics: list[dict[str, float]] | None = None,
 ) -> tuple[float, list[float]]:
-    """Evaluate histogram gradient-boosted trees on rotated spherical coordinates.
+    r"""Evaluate histogram gradient-boosted trees on rotated spherical coordinates.
 
     Encodes coordinates into ``[lat, lon, x, y, z]`` plus *n_axes* evenly spaced
-    Fibonacci-hemisphere projections to eliminate axis-aligned tree artifacts,
-    then fits scikit-learn's :class:`HistGradientBoostingRegressor` or
-    :class:`HistGradientBoostingClassifier`.
+    Fibonacci-hemisphere oblique projections to eliminate axis-aligned tree
+    artifacts, then fits scikit-learn's :class:`HistGradientBoostingRegressor`
+    or :class:`HistGradientBoostingClassifier`.
+
+    If you use this baseline in your research, please cite:
+
+    .. code-block:: bibtex
+
+        @article{moller2020oblique,
+            title={Oblique geographic coordinates as covariates for digital soil mapping},
+            author={M{\o}ller, Anders Bj{\o}rn and Beucher, Am{\'e}lie Marie and Pouladi, Nastaran and Greve, Mogens Humlekrog},
+            journal={SOIL},
+            volume={6},
+            number={2},
+            pages={269--289},
+            year={2020},
+            doi={10.5194/soil-6-269-2020}
+        }
+
+        @inproceedings{ke2017lightgbm,
+            title={{LightGBM}: A Highly Efficient Gradient Boosting Decision Tree},
+            author={Ke, Guolin and Meng, Qi and Finley, Thomas and Wang, Taifeng and Chen, Wei and Ma, Weidong and Ye, Qiwei and Liu, Tie-Yan},
+            booktitle={Advances in Neural Information Processing Systems},
+            volume={30},
+            year={2017}
+        }
 
     Args:
         lat: One-dimensional array of latitudes in degrees.
@@ -418,7 +471,7 @@ def gbm_probe_score(
                 max_leaf_nodes=max_leaf_nodes,
                 min_samples_leaf=min(min_samples_leaf, max(1, len(tr_idx) // 4)),
                 early_stopping=early_stop,
-                n_iter_no_change=15,
+                n_iter_no_change=10,
                 random_state=seed + f,
             )
             reg.fit(x_tr, y_reg[tr_idx])
@@ -430,13 +483,17 @@ def gbm_probe_score(
                 pred = np.full(len(te_idx), int(uniq[0]), dtype=np.int64)
             else:
                 early_stop = len(tr_idx) >= 50 and int(counts.min()) >= 2
+                eff_iter = min(max_iter, 30) if len(uniq) > 50 else max_iter
+                eff_leaf = min(
+                    min_samples_leaf, max(2, len(tr_idx) // max(4 * len(uniq), 4))
+                )
                 clf = HistGradientBoostingClassifier(
-                    max_iter=max_iter,
+                    max_iter=eff_iter,
                     learning_rate=learning_rate,
                     max_leaf_nodes=max_leaf_nodes,
-                    min_samples_leaf=min(min_samples_leaf, max(1, len(tr_idx) // 4)),
+                    min_samples_leaf=eff_leaf,
                     early_stopping=early_stop,
-                    n_iter_no_change=15,
+                    n_iter_no_change=10,
                     random_state=seed + f,
                 )
                 clf.fit(x_tr, y_tr)
@@ -513,12 +570,38 @@ def rfsi_probe_score(
     confusions: list[NDArray[np.int64]] | None = None,
     reg_metrics: list[dict[str, float]] | None = None,
 ) -> tuple[float, list[float]]:
-    """Evaluate Random Forest Spatial Interpolation (RFSI) with geodesic k-NN lags.
+    r"""Evaluate Random Forest Spatial Interpolation (RFSI) with geodesic k-NN lags.
 
     Implements Sekulic et al. (2020) RFSI on rotated spherical coordinates
     augmented with the *k* nearest training observations and their geodesic
     distances (computed strictly leave-one-out on the training fold and from
     the training tree only on the test fold).
+
+    If you use this baseline in your research, please cite:
+
+    .. code-block:: bibtex
+
+        @article{sekulic2020random,
+            title={Random Forest Spatial Interpolation},
+            author={Sekuli{\'c}, Aleksandar and Kilibarda, Milan and Heuvelink, Gerard B. M. and Nikoli{\'c}, Mladen and Bajat, Branislav},
+            journal={Remote Sensing},
+            volume={12},
+            number={10},
+            pages={1687},
+            year={2020},
+            doi={10.3390/rs12101687}
+        }
+
+        @article{moller2020oblique,
+            title={Oblique geographic coordinates as covariates for digital soil mapping},
+            author={M{\o}ller, Anders Bj{\o}rn and Beucher, Am{\'e}lie Marie and Pouladi, Nastaran and Greve, Mogens Humlekrog},
+            journal={SOIL},
+            volume={6},
+            number={2},
+            pages={269--289},
+            year={2020},
+            doi={10.5194/soil-6-269-2020}
+        }
 
     Args:
         lat: One-dimensional array of latitudes in degrees.
