@@ -75,7 +75,9 @@ lon, lat, emb = neuralftw.encode_grid('sinr', step_deg=1.0, batch_size=8192)
 rgb = neuralftw.embeddings_to_rgb(emb, components=(0, 1, 2))
 
 # Land-masked matplotlib figure
-fig, ax = neuralftw.plot_embedding_map(lon, lat, emb, land_only=True, title='SINR (PC 1–3)')
+fig, ax = neuralftw.plot_embedding_map(
+    lon, lat, emb, land_only=True, title='SINR (PC 1–3)'
+)
 ```
 
 ## Standalone Probes and Spatial Baselines
