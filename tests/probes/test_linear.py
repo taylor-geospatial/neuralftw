@@ -595,3 +595,55 @@ class TestChunkedProbeScore:
             chunked_probe_score(x, y_reg, gammas=())
         with pytest.raises(ValueError, match='features must be 2D'):
             chunked_probe_score(np.ones(10), y_reg, gammas=(1.0,))
+
+    def test_multilabel_linear_and_chunked_with_oof(self) -> None:
+        rng = np.random.default_rng(7)
+        x = rng.standard_normal((100, 12)).astype(np.float32)
+        w = rng.standard_normal((12, 4))
+        logits = x @ w
+        y = (logits > np.percentile(logits, 70, axis=0)).astype(np.float32)
+        y[0, 0] = np.nan
+
+        score, folds, oof = linear_probe_score(
+            x,
+            y,
+            task_type='multilabel',
+            folds=5,
+            seed=0,
+            alphas=(0.1, 1.0, 10.0),
+            return_oof=True,
+        )
+        assert isinstance(score, float)
+        assert len(folds) == 5
+        assert score > 0.7
+        assert oof.shape == (100, 4)
+        assert np.isfinite(oof).all()
+
+        cp_score, cp_folds = chunked_probe_score(
+            x,
+            y,
+            task_type='multilabel',
+            folds=5,
+            seed=0,
+            alphas=(0.1, 1.0, 10.0),
+            gammas=(1.0, 10.0),
+            boundaries=(6,),
+        )
+        assert isinstance(cp_score, float)
+        assert len(cp_folds) == 5
+        assert cp_score > 0.7
+
+        with pytest.raises(ValueError, match='multilabel labels must be non-empty 2D'):
+            linear_probe_score(x, y[:, 0], task_type='multilabel')
+
+        # All-zero labels -> zero eligible species columns
+        z_score, z_folds = linear_probe_score(
+            x[:20],
+            np.zeros((20, 2), dtype=np.float32),
+            task_type='multilabel',
+            folds=2,
+            seed=0,
+            alphas=(1.0,),
+        )
+        assert z_score == 0.0
+        assert z_folds == [0.0, 0.0]

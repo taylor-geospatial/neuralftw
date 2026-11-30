@@ -33,6 +33,8 @@ from .metrics import (
     classification_metrics_from_cm,
     confusion_matrix,
     load_sparse_cm,
+    mean_average_precision,
+    per_label_average_precision,
     regression_metrics,
     save_sparse_cm,
 )
@@ -76,7 +78,9 @@ __all__ = (
     'load_sparse_cm',
     'logreg_probe_score',
     'matern_probe_score',
+    'mean_average_precision',
     'mlp_probe_score',
+    'per_label_average_precision',
     'power_penalty_weights',
     'random_fold_ids',
     'regression_metrics',

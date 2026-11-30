@@ -31,6 +31,7 @@ from neuralftw.coordbench.datasets import (
     load_pdfm,
     load_satclip,
     load_soilgrids,
+    load_species,
     load_sustainbench,
     load_usavars,
     load_worldclim,
@@ -284,6 +285,20 @@ def _populate_full_coordbench(root: Path) -> None:
                 }
             )
         _write_table(root, f'dm_{stem}', df)
+
+    for cfg_name in ('sinr_iucn', 'sinr_snt', 'geolifeclef_pa'):
+        _write_table(
+            root,
+            cfg_name,
+            pd.DataFrame(
+                {
+                    'lon': [0.0, 1.0, 2.0],
+                    'lat': [10.0, 11.0, 12.0],
+                    'sp_1': [1.0, 0.0, np.nan],
+                    'sp_2': [0.0, 1.0, 1.0],
+                }
+            ),
+        )
 
 
 class TestCoordBenchmark:
@@ -590,7 +605,20 @@ class TestLoadBenchmarks:
         _populate_full_coordbench(tmp_path)
 
         all_benches = load_benchmarks('all', root=tmp_path)
-        assert len(all_benches) == 60
+        assert len(all_benches) == 63
+
+        species_all = load_species(root=tmp_path)
+        assert [b.name for b in species_all] == [
+            'sinr-iucn',
+            'sinr-snt',
+            'geolifeclef-pa',
+        ]
+        assert species_all[0].task_type == 'multilabel'
+        assert species_all[0].tasks['mean_ap'].shape == (3, 2)
+        assert np.isfinite(species_all[0].tasks['mean_ap']).all()
+
+        species_single = load_benchmarks('sinr-iucn', root=tmp_path)
+        assert [b.name for b in species_single] == ['sinr-iucn']
 
         official_benches = load_benchmarks('official', root=tmp_path)
         assert len(official_benches) == 52

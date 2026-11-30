@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 from torch import Tensor
 
 from .._utils import float64_device, resolve_device
-from .metrics import confusion_matrix, regression_metrics
+from .metrics import confusion_matrix, per_label_average_precision, regression_metrics
 from .splits import random_fold_ids
 
 RIDGE_ALPHAS: tuple[float, ...] = tuple(
@@ -219,9 +219,10 @@ def _valid_feature_label_mask(
     features: NDArray[np.floating[Any]], labels: NDArray[Any], task_type: str
 ) -> NDArray[np.bool_]:
     """Return boolean mask of rows with finite features and valid labels."""
-    if task_type not in ('regression', 'classification'):
+    if task_type not in ('regression', 'classification', 'multilabel'):
         raise ValueError(
-            f"task_type must be 'regression' or 'classification', got {task_type!r}."
+            "task_type must be 'regression', 'classification', or 'multilabel', "
+            f'got {task_type!r}.'
         )
     feat_arr = np.asarray(features)
     if feat_arr.ndim != 2:
@@ -237,6 +238,12 @@ def _valid_feature_label_mask(
         valid_y = (
             np.isfinite(lab_f).all(axis=1) if lab_f.ndim == 2 else np.isfinite(lab_f)
         )
+    elif task_type == 'multilabel':
+        if lab_arr.ndim != 2 or lab_arr.shape[1] < 1:
+            raise ValueError(
+                f'multilabel labels must be non-empty 2D, got shape {lab_arr.shape}.'
+            )
+        valid_y = np.ones(lab_arr.shape[0], dtype=np.bool_)
     else:
         valid_y = np.array(
             [v is not None and (isinstance(v, str) or np.isfinite(v)) for v in lab_arr],
@@ -331,7 +338,7 @@ def _inner_splits(
 def _score_predictions(
     pred: Tensor, targets_te: Tensor, class_idx_te: Tensor | None, task_type: str
 ) -> NDArray[np.float64]:
-    """Score predictions as R^2 (shape ``(T,)``) or accuracy (shape ``(1,)``)."""
+    """Score predictions as R^2 ``(T,)``, accuracy ``(1,)``, or mAP ``(1,)``."""
     if task_type == 'regression':
         y_te = targets_te.double()
         ss_res = ((y_te - pred) ** 2).sum(dim=0)
@@ -339,6 +346,8 @@ def _score_predictions(
             ((y_te - y_te.mean(dim=0, keepdim=True)) ** 2).sum(dim=0).clamp_min(1e-12)
         )
         return (1.0 - ss_res / ss_tot).cpu().numpy().astype(np.float64)
+    if task_type == 'multilabel':
+        return per_label_average_precision(targets_te, pred)
     assert class_idx_te is not None
     acc = float((pred.argmax(dim=1) == class_idx_te).float().mean())
     return np.array([acc], dtype=np.float64)
@@ -400,7 +409,7 @@ def _prepare_fold_split(
     d = int(feats.shape[1])
     t_cols = int(targets.shape[1])
     dev = feats.device
-    chunk_rows = max(1, _GRAM_CHUNK_ELEMS // max(1, d))
+    chunk_rows = max(1, _GRAM_CHUNK_ELEMS // max(1, d, t_cols))
     mean32, sd32, keep, x_mean = _fold_standardize_stats(
         feats, train_idx, standardize, chunk_rows
     )
@@ -546,6 +555,26 @@ def _eval_profiles_alpha_path(
         evals, proj, xte_v = _spectral_factors(
             feats, test_idx, stats, scale, chunk_rows, primal_gram, dual_xy
         )
+        if task_type == 'multilabel':
+            ptp = xte_v.T @ xte_v
+            ptr = torch.zeros((rank, t_cols), dtype=torch.float64, device=feats.device)
+            rr = 0.0
+            val_chunk = max(1, _GRAM_CHUNK_ELEMS // max(1, t_cols))
+            for s in range(0, n_te, val_chunk):
+                e = min(s + val_chunk, n_te)
+                rb = targets[test_idx[s:e]].double() - y_mean
+                ptr.addmm_(xte_v[s:e].T, rb)
+                rr += float((rb * rb).sum().item())
+            denom = float(n_te * t_cols)
+            for ai, alpha in enumerate(alphas):
+                c = proj / (evals + alpha)[:, None]
+                mse = (
+                    float(((ptp @ c) * c).sum().item())
+                    - 2.0 * float((ptr * c).sum().item())
+                    + rr
+                ) / denom
+                scores_t[pi, ai, 0] = -mse
+            continue
         for a0 in range(0, n_alphas, step):
             a1 = min(a0 + step, n_alphas)
             n_b = a1 - a0
@@ -581,7 +610,7 @@ def _predict_selected(
         feats, targets, train_idx, standardize
     )
     n_test = int(test_idx.shape[0])
-    if task_type == 'classification':
+    if task_type in ('classification', 'multilabel'):
         pi = int(chosen_pi[0])
         ai = int(chosen_ai[0])
         evals, proj, xte_v = _spectral_factors(
@@ -665,6 +694,9 @@ def _run_ridge_cv(
         targets = torch.as_tensor(y_valid, dtype=torch.float32, device=dev)
         if not multi:
             targets = targets[:, None]
+    elif task_type == 'multilabel':
+        y_ml = np.nan_to_num(lab_arr[valid].astype(np.float32), nan=0.0)
+        targets = torch.as_tensor(y_ml, dtype=torch.float32, device=dev)
     else:
         classes, inverse = np.unique(lab_arr[valid], return_inverse=True)
         n_classes = len(classes)
@@ -685,6 +717,8 @@ def _run_ridge_cv(
         if task_type == 'regression':
             oof_shape = (len(features), targets.shape[1]) if multi else (len(features),)
             oof = np.full(oof_shape, np.nan, dtype=np.float64)
+        elif task_type == 'multilabel':
+            oof = np.full((len(features), targets.shape[1]), np.nan, dtype=np.float64)
         else:
             oof = np.full(len(features), -1, dtype=np.int64)
 
@@ -769,15 +803,31 @@ def _run_ridge_cv(
             if task_type == 'regression':
                 pred_np = pred.cpu().numpy()
                 oof[orig_te] = pred_np if multi else pred_np[:, 0]
+            elif task_type == 'multilabel':
+                oof[orig_te] = pred.cpu().numpy()
             else:
                 oof[orig_te] = pred.argmax(dim=1).cpu().numpy().astype(np.int64)
 
-    mean_arr = np.mean(np.stack(fold_scores_raw, axis=0), axis=0)
     fold_out: list[float | NDArray[np.float64]]
-    if multi:
-        score_out: float | NDArray[np.float64] = mean_arr
+    if task_type == 'multilabel':
+        ap_mat = np.stack(fold_scores_raw, axis=0)
+        scored_cols = np.isfinite(ap_mat).any(axis=0)
+        score_out: float | NDArray[np.float64] = (
+            float(np.mean(np.nanmean(ap_mat[:, scored_cols], axis=0)))
+            if bool(scored_cols.any())
+            else 0.0
+        )
+        fold_out = [
+            float(np.mean(row[np.isfinite(row)]))
+            if bool(np.isfinite(row).any())
+            else 0.0
+            for row in ap_mat
+        ]
+    elif multi:
+        score_out = np.mean(np.stack(fold_scores_raw, axis=0), axis=0)
         fold_out = list(fold_scores_raw)
     else:
+        mean_arr = np.mean(np.stack(fold_scores_raw, axis=0), axis=0)
         score_out = float(mean_arr[0])
         fold_out = [float(fs[0]) for fs in fold_scores_raw]
 

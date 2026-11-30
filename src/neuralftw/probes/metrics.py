@@ -11,6 +11,7 @@ import numpy as np
 import torch
 from numpy.typing import NDArray
 from scipy.stats import rankdata
+from sklearn.metrics import average_precision_score
 from torch import Tensor
 
 from .._types import Path
@@ -243,10 +244,120 @@ def load_sparse_cm(path: Path) -> list[NDArray[np.int64]]:
     return out
 
 
+def per_label_average_precision(
+    y_true: NDArray[np.floating[Any]] | NDArray[np.integer[Any]] | Tensor,
+    y_score: NDArray[np.floating[Any]] | Tensor,
+    *,
+    min_positives: int = 5,
+) -> NDArray[np.float64]:
+    """Compute per-column Average Precision across binary label columns.
+
+    Matches ``sklearn.metrics.average_precision_score`` for every eligible column
+    while vectorizing tie-free columns in PyTorch for speed on large multi-label
+    species matrices. Columns with fewer than *min_positives* positive labels or
+    all positive labels receive ``np.nan``.
+
+    Args:
+        y_true: Two-dimensional binary ground-truth array of shape ``(N, T)``
+            (values ``> 0`` are treated as positive; non-finite entries as ``0``).
+        y_score: Two-dimensional predicted score array of shape ``(N, T)``.
+        min_positives: Minimum positive count required to score a column.
+
+    Returns:
+        One-dimensional ``float64`` array of shape ``(T,)`` containing per-column
+        Average Precision (``np.nan`` for ineligible columns).
+
+    Raises:
+        ValueError: If inputs are not matching 2D arrays or *min_positives* < 1.
+    """
+    if min_positives < 1:
+        raise ValueError(f'min_positives must be at least 1, got {min_positives}.')
+    t = (
+        y_true.detach()
+        if isinstance(y_true, torch.Tensor)
+        else torch.as_tensor(np.asarray(y_true))
+    )
+    p = (
+        y_score.detach().to(dtype=torch.float64)
+        if isinstance(y_score, torch.Tensor)
+        else torch.as_tensor(np.asarray(y_score, dtype=np.float64))
+    )
+    if t.ndim != 2 or t.shape != p.shape:
+        raise ValueError(
+            f'y_true shape {tuple(t.shape)} and y_score shape {tuple(p.shape)} '
+            'must be matching 2D arrays.'
+        )
+    t_dev = t.to(device=p.device)
+    y_bin = (
+        (torch.isfinite(t_dev) & (t_dev > 0))
+        if t_dev.is_floating_point()
+        else (t_dev > 0)
+    )
+    n_samples, n_labels = int(y_bin.shape[0]), int(y_bin.shape[1])
+    out = np.full(n_labels, np.nan, dtype=np.float64)
+    pos = y_bin.sum(dim=0)
+    valid = torch.nonzero(
+        (pos >= min_positives) & (pos < n_samples), as_tuple=False
+    ).flatten()
+    if valid.numel() == 0:
+        return out
+
+    ranks = torch.arange(1, n_samples + 1, dtype=torch.float64, device=p.device)[
+        :, None
+    ]
+    chunk = 256
+    for i in range(0, int(valid.numel()), chunk):
+        cols = valid[i : i + chunk]
+        sc = p[:, cols]
+        yc = y_bin[:, cols]
+        order = torch.argsort(sc, dim=0, descending=True)
+        sc_sorted = torch.gather(sc, 0, order)
+        has_ties = (sc_sorted[:-1] == sc_sorted[1:]).any(dim=0)
+        yc_sorted = torch.gather(yc, 0, order)
+        tp = yc_sorted.to(torch.float64).cumsum(dim=0)
+        ap_fast = ((tp / ranks) * yc_sorted).sum(dim=0) / pos[cols].to(torch.float64)
+        ap_np = ap_fast.cpu().numpy()
+        if bool(has_ties.any()):
+            tied_idx = torch.nonzero(has_ties, as_tuple=False).flatten().cpu().numpy()
+            sc_np = sc.cpu().numpy()
+            yc_np = yc.cpu().numpy()
+            for ti in tied_idx:
+                ap_np[ti] = average_precision_score(yc_np[:, ti], sc_np[:, ti])
+        out[cols.cpu().numpy()] = ap_np
+    return out
+
+
+def mean_average_precision(
+    y_true: NDArray[np.floating[Any]] | NDArray[np.integer[Any]] | Tensor,
+    y_score: NDArray[np.floating[Any]] | Tensor,
+    *,
+    min_positives: int = 5,
+) -> float:
+    """Compute unweighted mean Average Precision (mAP) across binary label columns.
+
+    Args:
+        y_true: Two-dimensional binary ground-truth array of shape ``(N, T)``
+            (values ``> 0`` are treated as positive; non-finite entries as ``0``).
+        y_score: Two-dimensional predicted score array of shape ``(N, T)``.
+        min_positives: Minimum positive count required to score a column.
+
+    Returns:
+        Scalar mean Average Precision across eligible columns (``0.0`` if none).
+
+    Raises:
+        ValueError: If inputs are not matching 2D arrays or *min_positives* < 1.
+    """
+    aps = per_label_average_precision(y_true, y_score, min_positives=min_positives)
+    finite = np.isfinite(aps)
+    return float(np.mean(aps[finite])) if bool(finite.any()) else 0.0
+
+
 __all__ = (
     'classification_metrics_from_cm',
     'confusion_matrix',
     'load_sparse_cm',
+    'mean_average_precision',
+    'per_label_average_precision',
     'regression_metrics',
     'save_sparse_cm',
 )

@@ -9,6 +9,7 @@ import torch
 from scipy.stats import pearsonr, spearmanr
 from sklearn.metrics import (
     accuracy_score,
+    average_precision_score,
     balanced_accuracy_score,
     cohen_kappa_score,
     f1_score,
@@ -18,6 +19,7 @@ from neuralftw.probes.metrics import (
     classification_metrics_from_cm,
     confusion_matrix,
     load_sparse_cm,
+    mean_average_precision,
     regression_metrics,
     save_sparse_cm,
 )
@@ -141,3 +143,48 @@ class TestRegressionMetrics:
 
         with pytest.raises(ValueError, match='does not match'):
             regression_metrics(np.array([1.0, 2.0]), np.array([1.0]))
+
+
+class TestMeanAveragePrecision:
+    def test_matches_sklearn_with_and_without_ties(self) -> None:
+        rng = np.random.default_rng(0)
+        y = np.zeros((40, 4), dtype=np.float32)
+        y[:10, 0] = 1.0  # tie-free eligible
+        y[:8, 1] = 1.0  # tied scores eligible
+        y[:2, 2] = 1.0  # too few positives -> skipped
+        y[:, 3] = 1.0  # all positive -> skipped
+        y[39, 0] = np.nan  # NaN treated as 0
+
+        scores = rng.standard_normal((40, 4))
+        scores[:, 1] = np.round(scores[:, 1], 0)  # force ties
+
+        y_clean = np.nan_to_num(y, nan=0.0)
+        expected = float(
+            np.mean(
+                [
+                    average_precision_score(y_clean[:, 0], scores[:, 0]),
+                    average_precision_score(y_clean[:, 1], scores[:, 1]),
+                ]
+            )
+        )
+        assert mean_average_precision(y, scores) == pytest.approx(expected)
+        assert mean_average_precision(
+            torch.as_tensor(y), torch.as_tensor(scores)
+        ) == pytest.approx(expected)
+        # Tie-free integer labels path
+        y_int = y_clean[:, :1].astype(np.int8)
+        assert mean_average_precision(y_int, scores[:, :1]) == pytest.approx(
+            average_precision_score(y_int[:, 0], scores[:, 0])
+        )
+
+    def test_no_eligible_columns_and_validation(self) -> None:
+        y_zero = np.zeros((10, 2), dtype=np.int8)
+        scores = np.ones((10, 2), dtype=np.float64)
+        assert mean_average_precision(y_zero, scores, min_positives=5) == 0.0
+
+        with pytest.raises(ValueError, match='min_positives'):
+            mean_average_precision(y_zero, scores, min_positives=0)
+        with pytest.raises(ValueError, match='matching 2D'):
+            mean_average_precision(np.zeros(10), np.zeros(10))
+        with pytest.raises(ValueError, match='matching 2D'):
+            mean_average_precision(y_zero, np.zeros((10, 3)))

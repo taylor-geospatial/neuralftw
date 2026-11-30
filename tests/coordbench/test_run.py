@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from neuralftw import ConfigError
@@ -664,3 +665,69 @@ class TestRunCoordBench:
         assert len(res) == 5
         # b1 encodes (1), b2 reuses b1, b3_year encodes (2), b4 reuses b3, b5 encodes (3)
         assert encode_calls == 3
+
+    def test_multilabel_standard_and_urban_rural_splits(self, tmp_path: Path) -> None:
+        rng = np.random.default_rng(11)
+        n = 60
+        lat = rng.uniform(-50.0, 50.0, size=n)
+        lon = rng.uniform(-120.0, 120.0, size=n)
+        # Construct separable binary species columns with >= 5 positives per fold
+        y = np.column_stack(
+            [(lat > 0.0).astype(np.float32), (lon > 0.0).astype(np.float32)]
+        )
+        bench = CoordBenchmark(
+            name='sinr-iucn',
+            lat=lat,
+            lon=lon,
+            tasks={'mean_ap': y},
+            task_type='multilabel',
+        )
+        enc = XYZLocationEncoder(device='cpu')
+        out_csv = tmp_path / 'species.csv'
+        cfg = CoordConfig(
+            model=CoordModelConfig(name='xyz'),
+            datasets=('sinr-iucn',),
+            evaluation=CoordEvaluationConfig(
+                methods=('linear', 'idw'), split='random', folds=2
+            ),
+            output=CoordOutputConfig(file=str(out_csv), resume=False),
+        )
+        res = run_coordbench(cfg, encoder=enc, benchmarks=[bench])
+        assert len(res) == 1
+        assert res[0].task_type == 'multilabel'
+        assert res[0].metric_name == 'map'
+        assert res[0].method == 'linear'
+        assert res[0].metric_value > 0.5
+
+        # Urban-rural stratified multilabel branch
+        cities_path = tmp_path / 'cities.parquet'
+        pd.DataFrame(
+            {'lat': [lat[0]], 'lon': [lon[0]], 'population': [100_000]}
+        ).to_parquet(cities_path, index=False)
+        # Place half near city[0] and half far away
+        lat_ur = np.concatenate([np.full(30, lat[0]), np.full(30, -lat[0])])
+        lon_ur = np.concatenate([np.full(30, lon[0]), np.full(30, -lon[0])])
+        bench_ur = CoordBenchmark(
+            name='sinr-iucn',
+            lat=lat_ur,
+            lon=lon_ur,
+            tasks={'mean_ap': y},
+            task_type='multilabel',
+        )
+        cfg_ur = CoordConfig(
+            model=CoordModelConfig(name='xyz'),
+            datasets=('sinr-iucn',),
+            evaluation=CoordEvaluationConfig(
+                methods=('linear',),
+                split='urban_rural_stratified',
+                folds=2,
+                cities_path=str(cities_path),
+            ),
+            output=CoordOutputConfig(
+                file=str(tmp_path / 'species_ur.csv'), resume=False
+            ),
+        )
+        res_ur = run_coordbench(cfg_ur, encoder=enc, benchmarks=[bench_ur])
+        assert len(res_ur) == 2
+        assert {r.split for r in res_ur} == {'urban_stratified', 'rural_stratified'}
+        assert all(r.metric_name == 'map' for r in res_ur)

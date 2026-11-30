@@ -60,6 +60,9 @@ ENV: frozenset[str] = frozenset(
         'satclip-air-temp',
         'bt-biomass',
         'bt-bioclim',
+        'sinr-iucn',
+        'sinr-snt',
+        'geolifeclef-pa',
     }
 )
 

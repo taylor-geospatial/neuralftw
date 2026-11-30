@@ -19,6 +19,7 @@ from .catalog import (
     DEEPMIND_EVAL_CONFIGS,
     FAMILY_BENCHMARKS,
     OFFICIAL_FAMILIES,
+    SPECIES_BENCHMARKS,
     SUSTAINBENCH_TASKS,
     USAVARS_LABELS,
     USAVARS_LOG_LABELS,
@@ -48,7 +49,9 @@ _PDFM_SPLITS: frozenset[str] = frozenset(
     {'imputation', 'superresolution', 'extrapolation'}
 )
 
-_VALID_TASK_TYPES: frozenset[str] = frozenset({'regression', 'classification'})
+_VALID_TASK_TYPES: frozenset[str] = frozenset(
+    {'regression', 'classification', 'multilabel'}
+)
 
 
 class CoordBenchmark:
@@ -80,7 +83,8 @@ class CoordBenchmark:
         """
         if task_type not in _VALID_TASK_TYPES:
             raise ValueError(
-                f"Invalid task_type {task_type!r}; expected 'regression' or 'classification'."
+                f'Invalid task_type {task_type!r}; expected one of '
+                "'regression', 'classification', or 'multilabel'."
             )
         self.name = name
         self.lat = lat
@@ -730,6 +734,50 @@ def load_deepmind(
     return out
 
 
+def load_species(
+    *,
+    root: Path | None = None,
+    repo_id: str | None = None,
+    names: Sequence[str] | None = None,
+) -> list[CoordBenchmark]:
+    """Load multi-label species distribution benchmarks (SINR IUCN, eBird S&T, GLC24 PA).
+
+    Each benchmark stores its ``(N, S)`` binary species presence matrix under the
+    single ``'mean_ap'`` multi-label task so linear/chunked probes perform one
+    joint multi-output ridge solve per fold scored by mean Average Precision.
+
+    Args:
+        root: Optional local CoordBench directory.
+        repo_id: Optional Hugging Face dataset repo id.
+        names: Optional subset of species benchmark names to load (defaults to all
+            entries in :data:`SPECIES_BENCHMARKS`).
+
+    Returns:
+        List of multi-label :class:`CoordBenchmark` instances.
+    """
+    selected = (
+        tuple(SPECIES_BENCHMARKS)
+        if names is None
+        else tuple(n for n in SPECIES_BENCHMARKS if n in names)
+    )
+    out: list[CoordBenchmark] = []
+    for bench_name in selected:
+        df = load_config(SPECIES_BENCHMARKS[bench_name], root=root, repo_id=repo_id)
+        lon_col, lat_col = _lonlat_cols(df)
+        sp_cols = [c for c in df.columns if c.startswith('sp_')]
+        y_mat = np.nan_to_num(df[sp_cols].to_numpy(dtype=np.float32), nan=0.0)
+        out.append(
+            CoordBenchmark(
+                name=bench_name,
+                lat=df[lat_col].to_numpy(np.float64),
+                lon=df[lon_col].to_numpy(np.float64),
+                tasks={'mean_ap': y_mat},
+                task_type='multilabel',
+            )
+        )
+    return out
+
+
 type _FamilyLoader = Callable[..., list[CoordBenchmark]]
 
 FAMILY_LOADERS: dict[str, _FamilyLoader] = {
@@ -746,6 +794,7 @@ FAMILY_LOADERS: dict[str, _FamilyLoader] = {
     'worldclim': load_worldclim,
     'soilgrids': load_soilgrids,
     'deepmind': load_deepmind,
+    'species': load_species,
 }
 
 _BENCHMARK_TO_FAMILY: dict[str, str] = {
@@ -819,7 +868,12 @@ def load_benchmarks(
     seen: set[str] = set()
     for family in families_to_load:
         wanted = name_filter.get(family, set())
-        for bench in FAMILY_LOADERS[family](root=root, repo_id=repo_id):
+        benches = (
+            load_species(root=root, repo_id=repo_id, names=sorted(wanted))
+            if family == 'species' and wanted
+            else FAMILY_LOADERS[family](root=root, repo_id=repo_id)
+        )
+        for bench in benches:
             if bench.name in seen or (wanted and bench.name not in wanted):
                 continue
             seen.add(bench.name)
@@ -844,6 +898,7 @@ __all__ = (
     'load_pdfm',
     'load_satclip',
     'load_soilgrids',
+    'load_species',
     'load_sustainbench',
     'load_usavars',
     'load_worldclim',

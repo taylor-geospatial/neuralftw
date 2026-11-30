@@ -24,6 +24,7 @@ from ..probes.linear import chunked_probe_score, linear_probe_score
 from ..probes.metrics import (
     classification_metrics_from_cm,
     confusion_matrix,
+    mean_average_precision,
     regression_metrics,
 )
 from ..probes.spatial import idw_probe_score, kriging_probe_score
@@ -318,11 +319,22 @@ def _method_label(method: str, knn_k: int) -> str:
     return f'knn{knn_k}' if method == 'knn' else method
 
 
+def _metric_name_for(task_type: str) -> str:
+    """Return the primary CSV metric name for *task_type*."""
+    if task_type == 'regression':
+        return 'r2'
+    if task_type == 'multilabel':
+        return 'map'
+    return 'accuracy'
+
+
 def _valid_label_mask(labels: NDArray[Any], task_type: str) -> NDArray[np.bool_]:
     """Return boolean mask of finite / non-null labels."""
     arr = np.asarray(labels)
     if task_type == 'regression':
         return np.asarray(np.isfinite(arr.astype(np.float64)), dtype=np.bool_)
+    if task_type == 'multilabel':
+        return np.ones(len(arr), dtype=np.bool_)
     return np.array(
         [v is not None and (isinstance(v, str) or np.isfinite(v)) for v in arr],
         dtype=np.bool_,
@@ -429,6 +441,8 @@ def _applicable_methods(bench: CoordBenchmark, cfg: CoordConfig) -> list[str]:
         return [
             m for m in cfg.evaluation.methods if m not in _CLASSIFICATION_ONLY_METHODS
         ]
+    if bench.task_type == 'multilabel':
+        return [m for m in cfg.evaluation.methods if m in {'linear', 'chunked'}]
     return list(cfg.evaluation.methods)
 
 
@@ -636,7 +650,7 @@ def _eval_standard_split(
 ) -> list[CoordResult]:
     """Evaluate official, random, or spatial split for one benchmark and method."""
     m_label = _method_label(method, cfg.evaluation.knn_k)
-    metric_name = 'r2' if bench.task_type == 'regression' else 'accuracy'
+    metric_name = _metric_name_for(bench.task_type)
     feat_dim = (
         0 if method in _SPATIAL_METHODS or features is None else features.shape[1]
     )
@@ -874,7 +888,7 @@ def _eval_urban_rural_stratified(
 ) -> list[CoordResult]:
     """Evaluate random k-fold OOF scored separately on urban and rural rows."""
     m_label = _method_label(method, cfg.evaluation.knn_k)
-    metric_name = 'r2' if bench.task_type == 'regression' else 'accuracy'
+    metric_name = _metric_name_for(bench.task_type)
     feat_dim = (
         0 if method in _SPATIAL_METHODS or features is None else features.shape[1]
     )
@@ -976,6 +990,35 @@ def _eval_urban_rural_stratified(
                 device=cfg.runtime.device,
                 return_oof=True,
             )
+            if bench.task_type == 'multilabel':
+                oof_arr = np.asarray(oof, dtype=np.float64)
+                for split_label, stratum_mask in needed:
+                    sub = valid & stratum_mask
+                    score = mean_average_precision(labels[sub], oof_arr[sub])
+                    results.append(
+                        CoordResult(
+                            dataset=bench.name,
+                            task=task,
+                            task_type=bench.task_type,
+                            method=m_label,
+                            split=split_label,
+                            metric_name=metric_name,
+                            metric_value=score,
+                            ci_lower=score,
+                            ci_upper=score,
+                            n_folds=cfg.evaluation.folds,
+                            cell_deg=0.0,
+                            feature_dim=feat_dim,
+                            n_samples=n_samples,
+                            n_test=int(sub.sum()),
+                            seed=cfg.runtime.seed,
+                            model_name=model_name,
+                            model_target=model_target,
+                            fold_algorithm=RANDOM_FOLD_ALGORITHM,
+                        )
+                    )
+                continue
+
             y_cls, n_classes = _encode_labels_to_int(labels, valid)
 
             for split_label, stratum_mask in needed:
@@ -1084,7 +1127,7 @@ def _eval_urban_rural_holdout(
 ) -> list[CoordResult]:
     """Evaluate 2-fold urban/rural holdout dropping buffer-zone points."""
     m_label = _method_label(method, cfg.evaluation.knn_k)
-    metric_name = 'r2' if bench.task_type == 'regression' else 'accuracy'
+    metric_name = _metric_name_for(bench.task_type)
     feat_dim = (
         0 if method in _SPATIAL_METHODS or features is None else features.shape[1]
     )
