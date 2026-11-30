@@ -17,7 +17,18 @@ from .._types import Path
 from .catalog import ALL_FAMILIES, list_benchmarks
 
 VALID_METHODS: frozenset[str] = frozenset(
-    {'linear', 'chunked', 'knn', 'logreg', 'mlp', 'idw', 'kriging'}
+    {
+        'linear',
+        'chunked',
+        'knn',
+        'logreg',
+        'mlp',
+        'idw',
+        'kriging',
+        'matern',
+        'gbm',
+        'rfsi',
+    }
 )
 VALID_SPLITS: frozenset[str] = frozenset(
     {'random', 'spatial', 'both', 'urban_rural_stratified', 'urban_rural_holdout'}

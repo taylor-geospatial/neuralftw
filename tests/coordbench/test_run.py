@@ -294,21 +294,59 @@ class TestRunCoordBench:
         monkeypatch.setattr(
             run_mod, 'load_benchmarks', lambda *args, **kwargs: [reg_bench, clf_bench]
         )
-        # Keep MLP fast in unit tests
+        # Keep MLP and new spatial baselines fast in unit tests
         orig_mlp = run_mod.mlp_probe_score
         monkeypatch.setattr(
             run_mod,
             'mlp_probe_score',
             lambda *args, **kwargs: orig_mlp(*args, epochs=2, hidden=16, **kwargs),
         )
+        orig_matern = run_mod.matern_probe_score
+        monkeypatch.setattr(
+            run_mod,
+            'matern_probe_score',
+            lambda *args, **kwargs: orig_matern(
+                *args,
+                n_landmarks=16,
+                lengthscales_km=(1000.0,),
+                nus=(0.5,),
+                alphas=(1.0,),
+                **kwargs,
+            ),
+        )
+        orig_gbm = run_mod.gbm_probe_score
+        monkeypatch.setattr(
+            run_mod,
+            'gbm_probe_score',
+            lambda *args, **kwargs: orig_gbm(*args, n_axes=4, max_iter=5, **kwargs),
+        )
+        orig_rfsi = run_mod.rfsi_probe_score
+        monkeypatch.setattr(
+            run_mod,
+            'rfsi_probe_score',
+            lambda *args, **kwargs: orig_rfsi(
+                *args, k=5, n_axes=4, n_estimators=5, **kwargs
+            ),
+        )
 
-        # All 7 methods on xyz encoder
+        # All 10 methods on xyz encoder
         out_all = tmp_path / 'all_methods.csv'
         cfg_all = CoordConfig(
             model=CoordModelConfig(name='xyz'),
             datasets=('air_temp',),
             evaluation=CoordEvaluationConfig(
-                methods=('linear', 'chunked', 'knn', 'logreg', 'mlp', 'idw', 'kriging'),
+                methods=(
+                    'linear',
+                    'chunked',
+                    'knn',
+                    'logreg',
+                    'mlp',
+                    'idw',
+                    'kriging',
+                    'matern',
+                    'gbm',
+                    'rfsi',
+                ),
                 split='random',
                 folds=2,
                 knn_k=3,
@@ -316,11 +354,14 @@ class TestRunCoordBench:
             output=CoordOutputConfig(file=str(out_all), resume=False),
         )
         res_all = run_coordbench(cfg_all, encoder=XYZLocationEncoder())
-        # reg skips knn & logreg -> 5 methods; clf runs all 7 -> 12 total
-        assert len(res_all) == 12
+        # reg skips knn & logreg -> 8 methods; clf runs all 10 -> 18 total
+        assert len(res_all) == 18
         by_method = {(r.task_type, r.method): r for r in res_all}
         assert by_method[('regression', 'idw')].feature_dim == 0
         assert by_method[('classification', 'kriging')].feature_dim == 0
+        assert by_method[('regression', 'matern')].feature_dim == 0
+        assert by_method[('classification', 'gbm')].feature_dim == 0
+        assert by_method[('regression', 'rfsi')].feature_dim == 0
         assert by_method[('classification', 'knn3')].feature_dim == 3
 
         # Encoder-free spatial baseline mode (idw & kriging)

@@ -1749,6 +1749,7 @@
         'csp-fmow': 'CSP (fMoW)',
         'csp-inat': 'CSP (iNat)',
         gair: 'GAIR',
+        gbm: 'GBM (RotCoord)',
         geoclip: 'GeoCLIP',
         geoclosp: 'GeoCLOSP',
         gtloc: 'GT-Loc',
@@ -1756,6 +1757,7 @@
         idw: 'IDW',
         kriging: 'Kriging',
         'le-sinr': 'LE-SINR',
+        matern: 'Nystr\u00F6m Mat\u00E9rn',
         mind: 'MIND',
         'mind-3072': 'MIND-Full',
         'mind-head': 'MIND-Head',
@@ -1765,6 +1767,7 @@
         'osmgraphclip-a-l40': 'OSMGraphCLIP (A-L40)',
         'osmgraphclip-ms-l10': 'OSMGraphCLIP (MS-L10)',
         rff3072: 'RFF-3072',
+        rfsi: 'RFSI',
         satclip: 'SatCLIP (ViT-16 L40)',
         'satclip-resnet18-l10': 'SatCLIP (ResNet-18 L10)',
         'satclip-resnet18-l40': 'SatCLIP (ResNet-18 L40)',
@@ -2373,7 +2376,7 @@
         const m = String(method || '').toLowerCase();
         if (m === 'linear') return 'method-linear';
         if (m === 'chunked') return 'method-chunked';
-        if (m === 'idw' || m === 'kriging') return 'method-spatial';
+        if (m === 'idw' || m === 'kriging' || m === 'matern' || m === 'gbm' || m === 'rfsi') return 'method-spatial';
         return 'method-other';
       }
 
@@ -3045,6 +3048,9 @@
         if (m === 'chunked') return { color: 'var(--violet)', shape: 'diamond', hollow: false, label: 'chunked' };
         if (m === 'idw') return { color: 'var(--amber)', shape: 'square', hollow: false, label: 'idw' };
         if (m === 'kriging') return { color: 'var(--amber)', shape: 'square', hollow: true, label: 'kriging' };
+        if (m === 'matern') return { color: 'var(--amber)', shape: 'diamond', hollow: true, label: 'matern' };
+        if (m === 'gbm') return { color: 'var(--amber)', shape: 'triangle', hollow: true, label: 'gbm' };
+        if (m === 'rfsi') return { color: 'var(--amber)', shape: 'triangle', hollow: false, label: 'rfsi' };
         if (m === 'linear') return { color: 'var(--cyan)', shape: 'circle', hollow: false, label: 'linear' };
         return { color: 'var(--text-muted)', shape: 'triangle', hollow: false, label: m };
       }
@@ -5219,7 +5225,7 @@
         }
 
         // Discover methods
-        const methodOrder = ['linear', 'chunked', 'idw', 'kriging'];
+        const methodOrder = ['linear', 'chunked', 'idw', 'kriging', 'matern', 'gbm', 'rfsi'];
         const methodSet = new Set(normalized.map((r) => r.method));
         state.methods = Array.from(methodSet).sort((a, b) => {
           const ia = methodOrder.indexOf(a);

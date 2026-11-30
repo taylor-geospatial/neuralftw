@@ -55,6 +55,8 @@ dependencies = [
     "pyyaml>=6",
     # safetensors 0.4+ required for zero-copy PyTorch tensor checkpoint loading
     "safetensors>=0.4",
+    # scikit-learn 1.5+ required for GBDT/RFSI coordinate baselines and test parity oracles
+    "scikit-learn>=1.5",
     # scipy 1.14+ required for Python 3.13+ spatial KDTree queries and spherical harmonics
     "scipy>=1.14",
     # torch 2.5+ required for Python 3.13+ wheels and stable inference_mode/linalg APIs
@@ -97,8 +99,6 @@ tests = [
     "pytest-cov>=5",
     # pytest-socket 0.7+ required to disable accidental network access in unit tests
     "pytest-socket>=0.7",
-    # scikit-learn 1.5+ used as reference parity oracle in probe unit tests
-    "scikit-learn>=1.5",
 ]
 all = [
     "neuralftw[products,style,tests]",
