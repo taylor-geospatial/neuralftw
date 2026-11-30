@@ -1,0 +1,131 @@
+[project]
+site_name = "NeuralFTW Docs"
+site_url = "https://research.taylorgeospatial.org/neuralftw/docs/"
+site_description = "Standardized evaluation harness and multi-format quantized model zoo for geographic Implicit Neural Representations (INRs)."
+site_author = "Taylor Geospatial"
+copyright = "Copyright &copy; 2026 Taylor Geospatial &middot; MIT License"
+
+repo_url = "https://github.com/taylor-geospatial/neuralftw"
+repo_name = "taylor-geospatial/neuralftw"
+edit_uri = "edit/main/docs-src/"
+
+docs_dir = "docs-src"
+site_dir = "_site/docs"
+
+extra_css = [
+  "stylesheets/extra.css",
+]
+
+nav = [
+  { "Overview" = "index.md" },
+  { "Getting Started" = [
+    { "Installation & Quickstart" = "getting-started/installation.md" },
+    { "CLI & CoordBench Runner" = "getting-started/cli.md" },
+  ] },
+  { "Model Zoo" = [
+    { "All Models & I/O Contract" = "models/zoo.md" },
+    { "Formats & ONNX Quantization" = "models/quantization.md" },
+    { "Candidate Models Watch List" = "models/candidates.md" },
+  ] },
+  { "Benchmarks" = [
+    { "CoordBench Evaluation Suite" = "benchmarks/coordbench.md" },
+    { "Implicit Spatial Resolution" = "benchmarks/implicit-resolution.md" },
+  ] },
+  { "Contributing" = [
+    { "Contributing Guide" = "contributing/index.md" },
+    { "Add a Model" = "contributing/add-model.md" },
+    { "Add or Recommend a Dataset" = "contributing/add-dataset.md" },
+  ] },
+  { "Leaderboard ↗" = "https://research.taylorgeospatial.org/neuralftw/" },
+  { "WebGPU Demo ↗" = "https://research.taylorgeospatial.org/neuralftw/demo.html" },
+]
+
+[project.theme]
+variant = "modern"
+language = "en"
+logo = "assets/pixel-globe.svg"
+favicon = "assets/pixel-globe.svg"
+features = [
+  "content.action.edit",
+  "content.code.annotate",
+  "content.code.copy",
+  "content.code.select",
+  "content.footnote.tooltips",
+  "content.tabs.link",
+  "content.tooltips",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.tabs.sticky",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[project.theme.font]
+text = "Inter"
+code = "IBM Plex Mono"
+
+[[project.theme.palette]]
+scheme = "slate"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to LCD Light mode"
+
+[[project.theme.palette]]
+scheme = "default"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to CRT Dark mode"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/taylor-geospatial/neuralftw"
+name = "GitHub Repository"
+
+[[project.extra.social]]
+icon = "fontawesome/solid/globe"
+link = "https://research.taylorgeospatial.org/neuralftw/"
+name = "CoordBench Leaderboard"
+
+[[project.extra.social]]
+icon = "fontawesome/solid/cube"
+link = "https://huggingface.co/taylor-geospatial/neuralftw-zoo"
+name = "HuggingFace Model Zoo"
+
+[[project.extra.social]]
+icon = "fontawesome/solid/database"
+link = "https://huggingface.co/datasets/taylor-geospatial/CoordBench"
+name = "CoordBench Dataset on HuggingFace"
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+toc.permalink = true
+pymdownx.arithmatex.generic = true
+pymdownx.betterem = {}
+pymdownx.caret = {}
+pymdownx.details = {}
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.magiclink = {}
+pymdownx.mark = {}
+pymdownx.smartsymbols = {}
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+pymdownx.tabbed.alternate_style = true
+pymdownx.tabbed.combine_header_slug = true
+pymdownx.tasklist.custom_checkbox = true
+pymdownx.tilde = {}

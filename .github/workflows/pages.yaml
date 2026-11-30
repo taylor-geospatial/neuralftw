@@ -1,0 +1,57 @@
+name: Deploy GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install Zensical
+        run: python -m pip install --upgrade pip zensical
+
+      - name: Assemble Pages root and build Zensical docs
+        run: |
+          mkdir -p _site/results _site/assets
+          cp docs/index.html docs/demo.html _site/
+          if [ -d docs/assets ]; then
+            cp -r docs/assets/. _site/assets/
+          fi
+          cp results/coordbench_results.csv results/implicit_resolution.csv results/intrinsic_dim.csv _site/results/
+          zensical build
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
