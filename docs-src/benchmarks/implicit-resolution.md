@@ -1,35 +1,39 @@
 # Implicit Spatial Resolution of Geographic Location Encoders
 
-Continuous coordinate encoders and geographic Implicit Neural Representations (INRs) map any `(lon, lat)` coordinate to an embedding vector, so they can be queried on arbitrarily fine grids. Querying an encoder far below the distance over which its representations vary creates nearly redundant neighboring features and increases compute and storage cost without adding spatial detail, whereas querying far above that scale aliases local structure that the encoder can resolve. Measuring an encoder's intrinsic spatial scale therefore informs grid spacing for precomputed embedding rasters, spatial cross-validation block sizes, and model selection for local versus continental tasks.
+Continuous coordinate encoders map any `(lon, lat)` coordinate to an embedding vector, so they can be queried at arbitrary grid spacing.
+Querying far below the distance over which embeddings change wastes compute and storage on redundant features, while querying far above that scale aliases local structure the encoder resolves.
+Measuring an encoder's intrinsic spatial scale sets practical bounds on raster grid spacing, spatial cross-validation block sizes, and model choice for local versus continental tasks.
 
 ## Half-Sill Characteristic Distance
 
-NeuralFTW quantifies implicit spatial resolution through the isotropic empirical semivariogram of an encoder $f(x) \in \mathbb{R}^D$:
+NeuralFTW measures implicit spatial resolution with the isotropic empirical semivariogram of an encoder $f(x) \in \mathbb{R}^D$:
 
 $$\gamma(h) = \frac{1}{2}\,\mathbb{E}\left[\|f(x_i) - f(x_j)\|_2^2\right]$$
 
-where $h$ is the great-circle separation between coordinates $x_i$ and $x_j$ on a sphere of radius $R = 6{,}371\text{ km}$. In [`src/neuralftw/analysis/variogram.py`](../src/neuralftw/analysis/variogram.py), the default `geodesic` estimator displaces each sampled anchor point along a uniform random bearing by an exact great-circle lag $h$. Solving the direct spherical geodesic avoids the $\cos(\text{lat})$ distortion of degree-space offsets toward the poles and keeps pair counts constant across short and long lags.
+where $h$ is the great-circle distance between $x_i$ and $x_j$ on a sphere of radius $R = 6{,}371\text{ km}$.
+In [`src/neuralftw/analysis/variogram.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/variogram.py), the default `geodesic` estimator displaces each anchor point along a random bearing by an exact great-circle lag $h$.
+Solving the direct spherical geodesic avoids $\cos(\text{lat})$ distortion near the poles and keeps pair counts equal at short and long lags.
 
-From the resulting curve $\gamma(h)$, `half_sill_distance` computes three quantities:
+From $\gamma(h)$, `half_sill_distance` derives three values:
 
-- **Sill**: the median semivariance across the largest quartile of valid lag bins (`tail_start = max(1, int(0.75 * n_valid))`), representing the plateau variance between distant locations.
-- **Half-sill distance (`half_sill_km`)**: the smallest lag where $\gamma(h)$ crosses $0.5 \times \text{sill}$, found by linear interpolation along the $\ln(h)$ axis between the two bracketing lags.
-- **Suggested sampling grid (`suggested_grid_km`, `suggested_grid_deg`)**: a Nyquist-style upper bound on grid spacing given by `half_sill_km / 2`, converted to great-circle degrees using `KM_PER_DEGREE = 2 * pi * 6371.0 / 360 ≈ 111.195 km/deg`.
+- **Sill.** Median semivariance across the top quartile of valid lag bins (`tail_start = max(1, int(0.75 * n_valid))`), capturing plateau variance between distant points.
+- **Half-sill distance (`half_sill_km`).** Smallest lag where $\gamma(h)$ crosses $0.5 \times \text{sill}$, interpolated linearly in $\ln(h)$ between bracketing bins.
+- **Suggested grid (`suggested_grid_km`, `suggested_grid_deg`).** Nyquist-style upper bound `half_sill_km / 2`, converted to great-circle degrees via `KM_PER_DEGREE = 2 * pi * 6371.0 / 360 ≈ 111.195 km/deg`.
 
-Because embeddings are evaluated without L2 normalization by default (`normalize=False`), `sill` reflects each encoder's output norm and dimensionality, whereas `half_sill_km` is invariant to positive scalar rescaling of the embedding space.
+By default embeddings are not L2-normalized (`normalize=False`), so `sill` reflects output norm and dimension while `half_sill_km` is invariant to positive scalar rescaling.
 
 ## Measurement Setup
 
-All 35 encoders in [`results/implicit_resolution.csv`](../results/implicit_resolution.csv) were evaluated under one shared protocol:
+We evaluated all 35 encoders in [`results/implicit_resolution.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/implicit_resolution.csv) under one shared setup:
 
-- **Reference locations**: `16,042` global land points from `worldclim-bio1`.
-- **Lag schedule**: `48` logarithmically spaced great-circle lags from `1 km` to `8,000 km` (`min_km=1.0`, `max_km=8000.0`, `n_bins=48`).
-- **Estimator**: spherical geodesic offset (`method='geodesic'`) with `pairs_per_lag=2048`, `normalize=False`, `frac=0.5`, and `seed=0`.
-- **Temporal inputs**: fixed at `year=2020` and `month=6` for models that accept temporal arguments (`mind`, `mind-3072`, `mind-head`, `terranova-st`, and `climplicit`, where fixing `month=6` produces the 256-d monthly embedding).
+- **Locations:** `16,042` global land points from `worldclim-bio1`.
+- **Lags:** `48` log-spaced great-circle lags from `1 km` to `8,000 km` (`min_km=1.0`, `max_km=8000.0`, `n_bins=48`).
+- **Estimator:** `method='geodesic'`, `pairs_per_lag=2048`, `normalize=False`, `frac=0.5`, `seed=0`.
+- **Time:** `year=2020` and `month=6` for temporal encoders (`mind`, `mind-3072`, `mind-head`, `terranova-st`, and `climplicit`, where fixing `month=6` gives the 256-d monthly embedding).
 
 ## Measured Resolution Across 35 Encoders
 
-Values below are copied verbatim from [`results/implicit_resolution.csv`](../results/implicit_resolution.csv) and ordered from finest to coarsest half-sill distance.
+Values come directly from [`results/implicit_resolution.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/implicit_resolution.csv), ordered from finest to coarsest half-sill distance.
 
 | Model | Dim | Half-Sill (km) | Suggested Grid (km) | Suggested Grid (°) | Sill |
 |---|---:|---:|---:|---:|---:|
@@ -69,35 +73,44 @@ Values below are copied verbatim from [`results/implicit_resolution.csv`](../res
 | `xyz` | 3 | 1970.4887 | 985.2444 | 8.860515 | 0.096334 |
 | `sincos` | 4 | 2075.1969 | 1037.5984 | 9.331347 | 0.16723 |
 
-## Observations
+### Resolution Patterns
 
-- **Matryoshka scale hierarchy in MIND**: The full 3072-d `mind-3072` representation has a half-sill distance of `205.6 km`, whereas the truncated 64-d `mind` slice has `978.2 km` (a `4.76×` coarsening from the same checkpoint), with `mind-head` (64-d) falling between them at `640.8 km`. This ordering shows that coarse global structure is concentrated in the leading dimensions while higher-frequency spatial variation occupies the trailing dimensions.
-- **Spherical-harmonic bandwidth (`L=40` vs. `L=10`)**: `osmgraphclip-a-l40` (`421.5 km`) and the three `L=40` SatCLIP checkpoints (`432.6–435.0 km`) cluster just above the analytic `sh40` basis (`355.8 km`), while `osmgraphclip` sits slightly coarser at `543.5 km`. All five `L=10` checkpoints (`osmgraphclip-a-l10`, `osmgraphclip-ms-l10`, and the three `satclip-*-l10` models) lie between `1,202.9 km` and `1,267.6 km`, roughly three times coarser than the `L=40` models.
-- **Fine-scale encoders**: The analytic `nerf` positional encoding has the shortest half-sill distance overall at `14.6 km` (suggested grid `7.3 km`). Among pretrained neural encoders, `geoclip` (`138.8 km`), `gtloc` (`177.8 km`), `mind-3072` (`205.6 km`), `terranova` (`324.8 km`), and `terranova-st` (`373.2 km`) resolve sub-400 km variation.
-- **Continental-scale encoders**: `le-sinr` (`1,502.6 km`), `sinr` (`1,724.2 km`), `csp-fmow` (`1,825.1 km`), and `csp-inat` (`1,921.4 km`) vary on continental scales close to the low-order analytic baselines `spherical-harmonics` (`1,915.0 km`), `xyz` (`1,970.5 km`), and `sincos` (`2,075.2 km`).
+**Matryoshka hierarchy in MIND.**
+The full 3072-d `mind-3072` output has a half-sill of `205.6 km`, whereas its leading 64-d slice (`mind`) coarsens `4.76×` to `978.2 km`, with `mind-head` in between at `640.8 km`.
+Coarse global structure sits in the leading channels while higher-frequency local variation occupies trailing channels.
+
+**Spherical-harmonic bandwidth (`L=40` vs. `L=10`).**
+`osmgraphclip-a-l40` and the three `L=40` SatCLIP models (`421.5–435.0 km`) cluster just above the analytic `sh40` basis (`355.8 km`), while `osmgraphclip` sits at `543.5 km`.
+All five `L=10` checkpoints fall between `1,202.9 km` and `1,267.6 km`, about three times coarser than `L=40`.
+
+**Fine-scale vs. continental encoders.**
+Analytic `nerf` is finest overall (`14.6 km`, suggested grid `7.3 km`).
+Among pretrained neural encoders, `geoclip`, `gtloc`, `mind-3072`, `terranova`, and `terranova-st` resolve sub-400 km variation.
+At the opposite end, `le-sinr`, `sinr`, `csp-fmow`, and `csp-inat` (`1,502.6–1,921.4 km`) vary on continental scales close to `spherical-harmonics`, `xyz`, and `sincos`.
 
 ## Intrinsic Dimension and Participation Ratio (100 km Grid)
 
-Half-sill distance measures the spatial lag over which an encoder's embeddings decorrelate, whereas intrinsic dimensionality measures how much of the ambient embedding space $\mathbb{R}^D$ those embeddings occupy. NeuralFTW implements both linear and nonlinear dimensionality estimators in [`src/neuralftw/analysis/intrinsic_dim.py`](../src/neuralftw/analysis/intrinsic_dim.py):
+Half-sill distance measures the spatial lag over which embeddings decorrelate, while intrinsic dimensionality measures how much of $\mathbb{R}^D$ those embeddings occupy.
+[`src/neuralftw/analysis/intrinsic_dim.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/intrinsic_dim.py) implements two families of estimators:
 
-- **Participation ratio (`PR`)**: computed in pure NumPy/PyTorch float64 from the eigenvalues $\lambda_i$ of the centered sample covariance matrix,
+- **Participation ratio (`PR`).** Computed in float64 from the eigenvalues $\lambda_i$ of the centered sample covariance matrix:
 
   $$\text{PR} = \frac{\left(\sum_i \lambda_i\right)^2}{\sum_i \lambda_i^2}.$$
 
-  `PR` counts the effective number of orthogonal linear directions carrying variance across the sampled locations and is invariant to orthogonal rotations and positive scalar rescaling.
-- **Nonlinear manifold estimators (`TwoNN`, `MLE`, `MOM`, `TLE`, `FisherS`)**: computed via [`torchid`](https://github.com/isaaccorley/torchid) (`>=0.6.0`, pure-PyTorch exact k-NN with no FAISS dependency) on centered float64 embeddings after removing exact duplicate rows, avoiding float32 squared-distance cancellation on large-norm encoders (such as `csp-inat`). `MLE`, `MOM`, and `TLE` use $k = 20$ neighbors; `FisherS` uses `conditional_number=10.0`.
+  `PR` counts the effective number of orthogonal linear directions carrying variance and is invariant to orthogonal rotations and positive scalar rescaling.
+- **Nonlinear manifold estimators (`TwoNN`, `MLE`, `MOM`, `TLE`, `FisherS`).** Computed with [`torchid`](https://github.com/isaaccorley/torchid) (`>=0.6.0`, exact pure-PyTorch k-NN) on centered float64 embeddings after dropping exact duplicate rows. Using float64 prevents squared-distance cancellation on large-norm encoders such as `csp-inat`. `MLE`, `MOM`, and `TLE` use $k = 20$ neighbors; `FisherS` uses `conditional_number=10.0`.
 
-### 100 km Land-Grid Protocol
+### 100 km Land-Grid Setup
 
-All 35 encoders in [`results/intrinsic_dim.csv`](../results/intrinsic_dim.csv) were evaluated on a 100 km equal-area land grid:
-
-- **Base grid**: `generate_equal_area_grid(spacing_km=100.0, jitter_km=100.0, seed=0)` places $N = \operatorname{round}(4\pi R^2 / 100^2) = 51{,}006$ global Fibonacci-sphere points on $R = 6{,}371\text{ km}$ and perturbs each point within a 100 km equal-area spherical disk. Perturbing the lattice is required for Poisson-process k-NN estimators such as `TwoNN`: an unjittered Fibonacci lattice forces $r_2 / r_1 \approx 1$ across smooth maps, which inflates `TwoNN` above 100 even on the 2D unit sphere (`xyz`).
-- **Land filtering**: restricting the perturbed 100 km global grid to Natural Earth 110m land polygons retains `14,729` global land points, aligning with the land focus of [`results/implicit_resolution.csv`](../results/implicit_resolution.csv) and GeoINRID (Rao et al., ICLR 2026) so encoders trained primarily over land are evaluated on their intended domain.
-- **Temporal inputs**: fixed at `year=2020` and `month=6`, matching the half-sill protocol above.
+We evaluated all 35 encoders in [`results/intrinsic_dim.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/intrinsic_dim.csv) on a perturbed 100 km equal-area land grid.
+`generate_equal_area_grid(spacing_km=100.0, jitter_km=100.0, seed=0)` places $N = \operatorname{round}(4\pi R^2 / 100^2) = 51{,}006$ Fibonacci-sphere points on $R = 6{,}371\text{ km}$ and jitters each point within a 100 km equal-area disk.
+Jittering is required for Poisson-process k-NN estimators like `TwoNN`, because an unjittered lattice forces $r_2 / r_1 \approx 1$ across smooth maps and inflates `TwoNN` above 100 even on `xyz`.
+Filtering to Natural Earth 110m land polygons keeps `14,729` land points, matching [`results/implicit_resolution.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/implicit_resolution.csv) and GeoINRID (Rao et al., ICLR 2026).
+Temporal inputs stay fixed at `year=2020` and `month=6`.
 
 ### Combined Resolution and Dimensionality Table
 
-Values below join `Half-Sill (km)` from [`results/implicit_resolution.csv`](../results/implicit_resolution.csv) with `PR`, `TwoNN`, `MLE`, `TLE`, and `FisherS` from [`results/intrinsic_dim.csv`](../results/intrinsic_dim.csv) (which also records `MOM`), ordered from finest to coarsest half-sill distance.
+This table joins `Half-Sill (km)` from [`results/implicit_resolution.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/implicit_resolution.csv) with `PR`, `TwoNN`, `MLE`, `TLE`, and `FisherS` from [`results/intrinsic_dim.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/intrinsic_dim.csv) (which also logs `MOM`), ordered from finest to coarsest half-sill distance.
 
 | Model | Dim | Half-Sill (km) | PR | TwoNN | MLE | TLE | FisherS |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -137,12 +150,24 @@ Values below join `Half-Sill (km)` from [`results/implicit_resolution.csv`](../r
 | `xyz` | 3 | 1970.5 | 2.89 | 1.96 | 2.03 | 2.17 | 2.56 |
 | `sincos` | 4 | 2075.2 | 3.07 | 1.98 | 2.02 | 2.16 | 2.82 |
 
-### Dimensionality Observations
+### Dimensionality Patterns
 
-- **Resolution and dimensionality covary strongly**: Across the 35 encoders, finer half-sill distance correlates negatively with linear participation ratio (Spearman $\rho = -0.857$, $p = 5.1 \times 10^{-11}$) as well as `FisherS` ($\rho = -0.821$), `MLE` ($\rho = -0.755$), `TLE` ($\rho = -0.751$), `MOM` ($\rho = -0.745$), and `TwoNN` ($\rho = -0.678$).
-- **Linear capacity vs. local manifold dimension**: High-degree smooth representations occupy many global linear directions while remaining locally close to the 2D surface of the Earth. `sh40` reaches `PR = 317.06` (`half_sill_km = 355.8 km`) while staying at `TwoNN = 1.97` and `MLE = 2.19`; `mind-3072` reaches the highest linear participation ratio overall at `PR = 416.17` (`half_sill_km = 205.6 km`) with `TwoNN = 3.07` and `MLE = 5.51`. All three low-order analytic maps (`xyz`, `sincos`, `spherical-harmonics`) recover `TwoNN = 1.96–1.98` and `MLE = 2.02–2.03`, confirming the 2D spherical baseline on the 100 km land grid.
-- **High-frequency folding vs. low-rank global variance**: Encoders whose positional or Fourier features vary at or below 100 km fold the 2D manifold locally, pushing k-NN estimators well above 2: `nerf` (`PR = 89.05`, `TwoNN = 26.10`, `MLE = 28.42`, `FisherS = 41.36`), `geoclip` (`PR = 56.86`, `TwoNN = 12.61`, `MLE = 14.14`), and `gtloc` (`PR = 68.52`, `TwoNN = 10.86`, `MLE = 13.82`). In `gair` (`PR = 3.23`, `FisherS = 1.52`, `TwoNN = 42.47`, `MLE = 34.06`) and `taxabind` (`PR = 3.50`, `FisherS = 1.61`, `TwoNN = 9.84`, `MLE = 13.80`), global variance concentrates in roughly three linear directions while small-amplitude high-frequency residuals scatter local 100 km neighborhoods across many axes.
-- **Matryoshka, spherical-harmonic, and continental collapse patterns**: Within MIND, `mind` (`D=64`, `PR = 20.99`) occupies a third of its width linearly, whereas `mind-head` (`D=64`, `PR = 12.01`) compresses linear `PR` while increasing local `TwoNN` from `2.94` to `3.79` and shortening half-sill distance from `978.2 km` to `640.8 km`. The four `L=40` spherical-harmonic checkpoints (`PR = 19.68–27.90`, `FisherS = 8.06–8.27`) occupy roughly twice the linear and Fisher-separability dimensionality of the five `L=10` checkpoints (`PR = 10.93–15.74`, `FisherS = 4.61–5.75`). At the continental end, `csp-inat` (`PR = 1.16`), `sinr` (`PR = 1.54`), `csp-fmow` (`PR = 2.66`), and `le-sinr` (`PR = 2.89`) retain near-2D local manifold estimates (`TwoNN = 1.96–2.00`) while collapsing global variance into 1–3 principal axes.
+**Resolution and dimensionality covary.**
+Across all 35 encoders, finer half-sill distance correlates negatively with `PR` (Spearman $\rho = -0.857$, $p = 5.1 \times 10^{-11}$), `FisherS` ($\rho = -0.821$), `MLE` ($\rho = -0.755$), `TLE` ($\rho = -0.751$), `MOM` ($\rho = -0.745$), and `TwoNN` ($\rho = -0.678$).
+
+**Linear capacity vs. local manifold dimension.**
+Smooth high-degree encoders occupy many global linear directions while remaining locally near a 2D surface.
+`sh40` reaches `PR = 317.06` at `TwoNN = 1.97` and `MLE = 2.19`, and `mind-3072` reaches the highest linear capacity overall (`PR = 416.17`) at `TwoNN = 3.07`.
+All three low-order analytic baselines (`xyz`, `sincos`, `spherical-harmonics`) recover `TwoNN = 1.96–1.98` and `MLE = 2.02–2.03`, confirming the 2D spherical baseline on the 100 km grid.
+
+**High-frequency folding vs. low-rank global variance.**
+Encoders with Fourier or positional features below 100 km fold the 2D manifold locally, pushing k-NN dimensions well above 2 (`nerf`, `geoclip`, and `gtloc` all exceed `TwoNN = 10`).
+By contrast, `gair` (`PR = 3.23`, `TwoNN = 42.47`) and `taxabind` (`PR = 3.50`, `TwoNN = 9.84`) concentrate global variance into roughly three linear axes while small high-frequency residuals scatter 100 km neighborhoods across many dimensions.
+
+**Bandwidth and collapse across model families.**
+In MIND, `mind-head` (`PR = 12.01`, `TwoNN = 3.79`) compresses linear `PR` relative to `mind` (`PR = 20.99`, `TwoNN = 2.94`) while raising local manifold dimension and sharpening resolution (`640.8 km` vs. `978.2 km`).
+The four `L=40` spherical-harmonic checkpoints (`PR = 19.68–27.90`, `FisherS = 8.06–8.27`) occupy roughly twice the linear and Fisher dimensionality of the five `L=10` checkpoints (`PR = 10.93–15.74`, `FisherS = 4.61–5.75`).
+At the continental end, `csp-inat`, `sinr`, `csp-fmow`, and `le-sinr` keep near-2D local structure (`TwoNN = 1.96–2.00`) while collapsing global variance into 1–3 principal axes (`PR = 1.16–2.89`).
 
 ## Running the Analysis
 

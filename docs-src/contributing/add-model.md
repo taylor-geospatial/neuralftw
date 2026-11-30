@@ -1,12 +1,10 @@
 # Contributing a Model
 
-You can evaluate a custom coordinate encoder locally in seconds, or contribute a new pretrained model permanently to NeuralFTW and [`taylor-geospatial/neuralftw-zoo`](https://huggingface.co/taylor-geospatial/neuralftw-zoo).
+You can evaluate a custom coordinate encoder locally without opening a PR, or add a pretrained model to NeuralFTW and [`taylor-geospatial/neuralftw-zoo`](https://huggingface.co/taylor-geospatial/neuralftw-zoo).
 
----
+## Option 1: Evaluate a Model Locally
 
-## Option 1: Evaluate Your Own Model Locally (No PR Required)
-
-Subclass `neuralftw.LocationEncoder` and implement `forward(coords, year=None, month=None)` accepting `(B, 2)` `(lon, lat)` degrees in WGS84:
+Subclass `neuralftw.LocationEncoder` and implement `forward(coords, year=None, month=None)` for `(B, 2)` WGS84 `(lon, lat)` coordinates in degrees:
 
 ```python
 import torch
@@ -37,7 +35,7 @@ enc = neuralftw.get_model('my-encoder', hidden_dim=256)
 lon, lat, emb = neuralftw.encode_grid(enc, step_deg=2.0)
 ```
 
-Or run CoordBench directly from the CLI against any importable `LocationEncoder` subclass:
+You can also run CoordBench from the CLI against any importable `LocationEncoder` subclass:
 
 ```bash
 neuralftw coord \
@@ -49,21 +47,19 @@ neuralftw coord \
   --output results/my_encoder.csv
 ```
 
----
-
-## Option 2: Contribute a Model to the NeuralFTW Zoo
+## Option 2: Add a Model to the Zoo
 
 ### 1. Implement the Pure-PyTorch Encoder
 
-Create `src/neuralftw/models/<model_slug>.py` following the pattern in `src/neuralftw/models/gtloc.py` or `src/neuralftw/models/lesinr.py`:
+Create `src/neuralftw/models/<model_slug>.py`, following `src/neuralftw/models/gtloc.py` or `src/neuralftw/models/lesinr.py`:
 
-- Define a `<Model>_Weights(WeightsEnum)` entry specifying `repo_id`, `filename`, and `meta` (architecture dims, `license`, and optional `sha256` / `onnx_sha256`).
-- Subclass `LocationEncoder`, set `name` and `embed_dim`, and support `weights=...`, `checkpoint=...`, `device=...`, and `batch_size=...`.
-- Convert `(lon, lat)` internally if the upstream checkpoint expects `(lat, lon)`, radians, Equal-Earth, or unit-sphere `(x, y, z)` (`neuralftw.models._utils.lonlat_to_xyz` and `equal_earth_projection` are provided).
-- Include the verified paper citation in the class/factory docstring.
-- Add **zero new required runtime dependencies**.
+- Define a `<Model>_Weights(WeightsEnum)` entry with `repo_id`, `filename`, and `meta` (architecture dims, `license`, and optional `sha256` / `onnx_sha256`).
+- Subclass `LocationEncoder`, set `name` and `embed_dim`, and accept `weights`, `checkpoint`, `device`, and `batch_size`.
+- Convert `(lon, lat)` inside `forward` when the upstream checkpoint expects `(lat, lon)`, radians, Equal-Earth, or unit-sphere `(x, y, z)`. Helper functions `lonlat_to_xyz` and `equal_earth_projection` live in `neuralftw.models._utils`.
+- Add the verified paper citation to the class docstring.
+- Do not add required runtime dependencies.
 
-### 2. Register the Preset & Exports
+### 2. Register the Preset and Exports
 
 1. Add a YAML preset at `src/neuralftw/conf/model/<preset-name>.yaml`:
 
@@ -76,31 +72,31 @@ Create `src/neuralftw/models/<model_slug>.py` following the pattern in `src/neur
     ```
 
 2. Export the module, weights enum, and encoder class in `src/neuralftw/models/__init__.pyi`.
-3. Add a human-readable display name in `MODEL_DISPLAY_NAMES` inside `src/neuralftw/coordbench/leaderboard.py` and `docs/index.html`.
+3. Add a display label in `MODEL_DISPLAY_NAMES` in `src/neuralftw/coordbench/leaderboard.py` and `docs/index.html`.
 
-### 3. Strip Weights & Export Quantized ONNX (Recommended)
+### 3. Strip Weights and Export ONNX
 
-For models hosted in `taylor-geospatial/neuralftw-zoo`, strip non-location parameters (e.g., image backbones or optimizer states) into a minimal `model.safetensors` and export dynamic-batch ONNX graphs (`FP32`, `FP16`, `INT8`, `INT4`) using:
+For models hosted in `taylor-geospatial/neuralftw-zoo`, strip non-location parameters (image backbones, optimizer states) into a single `model.safetensors` file and export dynamic-batch ONNX graphs (`FP32`, `FP16`, `INT8`, `INT4`):
 
 ```bash
 uv run python scripts/export_zoo.py --help
 uv run python scripts/export_onnx.py --help
 ```
 
-See [Formats & ONNX Quantization](../models/quantization.md) for precision parity tolerances and browser WebGPU compatibility guidelines.
+See [ONNX Quantization](../models/quantization.md) for precision tolerances and WebGPU settings.
 
-### 4. Add Tests & Verify 100% Coverage
+### 4. Add Tests with 100% Coverage
 
 Add `tests/models/test_<model_slug>.py` covering:
 
-- Untrained dynamic batch sizes (`batch_size=1` and `batch_size>1`), verifying `(B, embed_dim)`, `float32`, finite outputs, and input immutability.
-- Local checkpoint loading (`checkpoint=...`) and mocked `Weights.download()` loading matching reference outputs (`atol=1e-6`).
-- Validation error paths (invalid weights, conflicting `weights` + `checkpoint`).
-- Update `EXPECTED_PRESETS` and `test_neural_presets_build_with_uninitialized_weights` in `tests/models/test_registry.py`.
+- Untrained batch sizes (`batch_size=1` and `batch_size>1`), checking `(B, embed_dim)`, `float32` dtype, finite values, and unmodified inputs.
+- Local checkpoint loading (`checkpoint=...`) and mocked `Weights.download()` loading against reference outputs (`atol=1e-6`).
+- Error paths for invalid weights and conflicting `weights` + `checkpoint` arguments.
+- Updated `EXPECTED_PRESETS` and `test_neural_presets_build_with_uninitialized_weights` entries in `tests/models/test_registry.py`.
 
-### 5. Run CoordBench & Open a Pull Request
+### 5. Run CoordBench and Open a PR
 
-Run CoordBench across the 60-dataset suite (or open a PR with the encoder + tests first and request a maintainer run):
+Evaluate the model on the full 60-dataset suite, or open a PR with the encoder and tests first so a maintainer can run the sweep:
 
 ```bash
 neuralftw coord \
@@ -113,4 +109,4 @@ neuralftw coord \
   --resume
 ```
 
-Verify `ruff`, `ty`, and `pytest --cov` pass cleanly, then open a PR against `main`.
+Check that `ruff`, `ty`, and `pytest --cov` pass, then open a PR against `main`.

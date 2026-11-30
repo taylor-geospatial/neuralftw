@@ -1,24 +1,31 @@
 # ONNX Quantization for Geographic INRs
 
-Exporting geographic Implicit Neural Representations (INRs) to ONNX enables CPU and browser WebGPU inference without PyTorch, but full FP32 checkpoints can exceed browser memory limits or slow downloads (`432.29 MiB` for `mind`, `54.16 MiB` for `sled-s1-s2-ls`, `36.20 MiB` for `geoclip`). Unlike standard vision or language backbones, coordinate networks are sensitive to quantization in their coordinate projections, trigonometric activations, and high-frequency first layers (`w0 = 30`). This note reports an empirical benchmark comparing five precision formats across five representative NeuralFTW encoders and documents how to reproduce the verified exports with [`scripts/export_onnx.py`](../scripts/export_onnx.py).
+Exporting geographic Implicit Neural Representations (INRs) to ONNX allows CPU and browser WebGPU inference without PyTorch.
+Full FP32 checkpoints, however, can exceed browser memory limits or slow downloads (`432.29 MiB` for `mind`, `54.16 MiB` for `sled-s1-s2-ls`, and `36.20 MiB` for `geoclip`).
+Coordinate networks are also more sensitive to quantization than vision or language backbones, particularly in coordinate projections, trigonometric activations, and first-layer SIREN weights (`w0 = 30`).
+
+Below we compare five precision formats across five NeuralFTW encoders and show how to reproduce the exports with [`scripts/export_onnx.py`](../scripts/export_onnx.py).
 
 ## Benchmark Setup
 
-We evaluated five precision variants on five encoders spanning three architectural families—residual SIREN (`mind`), multi-scale RFF with ReLU (`sled-s1-s2-ls`, `geoclip`), 16-layer H-SIREN (`climplicit`), and spherical-harmonic SIREN (`satclip-vit16-l40`):
+We tested five precision variants across five encoders covering three architectures: residual SIREN (`mind`), multi-scale RFF with ReLU (`sled-s1-s2-ls`, `geoclip`), 16-layer H-SIREN (`climplicit`), and spherical-harmonic SIREN (`satclip-vit16-l40`).
 
-- **`fp32`**: Unmodified dynamic-batch opset 18 ONNX baseline (`mind` exported as `(lon, lat) -> (B, 3072)` with PyTorch cosine parity `> 0.999999999`).
-- **`fp16_mixed`**: Hidden linear layers (`Gemm`) wrapped in `Cast(FP32 -> FP16) -> Gemm(FP16) -> Cast(FP16 -> FP32)` with FP16 weights and biases, leaving positional encodings, trigonometric operations, and first `w0 = 30` SIREN/H-SIREN layers strictly in FP32.
-- **`int8_nbits`**: Weight-only 8-bit block quantization (`com.microsoft:MatMulNBits`, `bits=8`, asymmetric, `block_size=128`; plus `block_size=32` on `mind` WebGPU).
-- **`int8_dyn`**: Dynamic activation and weight quantization via `onnxruntime.quantization.quantize_dynamic` (`QuantType.QInt8`), excluding the same protected layers.
-- **`int4_nbits`**: Weight-only 4-bit block quantization (`com.microsoft:MatMulNBits`, `bits=4`, asymmetric, `block_size=128`, plus `block_size=32` on `mind`).
+- `fp32`: Dynamic-batch opset 18 ONNX baseline (`mind` exported as `(lon, lat) -> (B, 3072)` with PyTorch cosine parity `> 0.999999999`).
+- `fp16_mixed`: Hidden linear layers (`Gemm`) wrapped in `Cast(FP32 -> FP16) -> Gemm(FP16) -> Cast(FP16 -> FP32)` with FP16 weights and biases, keeping positional encodings, trig ops, and first `w0 = 30` SIREN/H-SIREN layers in FP32.
+- `int8_nbits`: Weight-only 8-bit block quantization (`com.microsoft:MatMulNBits`, `bits=8`, asymmetric, `block_size=128`, plus `block_size=32` on `mind` WebGPU).
+- `int8_dyn`: Dynamic activation and weight quantization via `onnxruntime.quantization.quantize_dynamic` (`QuantType.QInt8`) with the same protected layers.
+- `int4_nbits`: Weight-only 4-bit block quantization (`com.microsoft:MatMulNBits`, `bits=4`, asymmetric, `block_size=128`, plus `block_size=32` on `mind`).
 
-All non-excluded `Gemm(A, B, C, transB=1)` nodes were rewritten to `MatMul(A, B^T) + Add(C)` before `MatMulNBitsQuantizer` because `MatMulNBitsQuantizer` operates only on `MatMul` nodes. Identical transposed and quantized initializers were deduplicated so shared-weight graphs (such as `climplicit`'s four monthly passes) do not duplicate weights. Protected layers kept in FP32 across all quantized variants were coordinate projections (`EqualEarth`, RFF `MatMul`, spherical harmonics) and the first `w0 = 30` SIREN/H-SIREN layer (`first.linear` in `mind`, `layers.0` in `climplicit`, and `layers.0` in `satclip-vit16-l40`, with an ablation on `satclip-vit16-l40` that also quantizes `layers.0`).
+Because `MatMulNBitsQuantizer` operates only on `MatMul` nodes, we rewrote all non-excluded `Gemm(A, B, C, transB=1)` nodes to `MatMul(A, B^T) + Add(C)` before quantizing.
+We also deduplicated identical transposed and quantized initializers so shared-weight graphs (such as `climplicit`'s four monthly passes) do not duplicate weights.
+Across every quantized variant, we kept coordinate projections (`EqualEarth`, RFF `MatMul`, spherical harmonics) and the first `w0 = 30` SIREN/H-SIREN layer (`first.linear` in `mind`, `layers.0` in `climplicit`, and `layers.0` in `satclip-vit16-l40`) in FP32.
+We also ran an ablation on `satclip-vit16-l40` that quantizes `layers.0`.
 
-Metrics were collected under three protocols:
+We measured each variant across three evaluations:
 
-- **Numerical fidelity and downstream probing**: `satclip-air-temp` (`N = 3,076`), measuring cosine similarity and max absolute difference against FP32, median CPU latency over 3 runs after 1 warmup on ONNX Runtime 1.32.0, and 5-fold Ridge $R^2$ (`neuralftw.probes.linear_probe_score`, `random` and `spatial 10°` splits, `seed=0`).
-- **Spatial scale and geometry**: `worldclim-bio1` land points (`N = 18,068`), 48 log-spaced geodesic lags from `1 km` to `8,000 km`, `pairs_per_lag = 1024`, `seed=0`, using identical anchor-offset pairs across all variants so `ΔHS (%)` has zero Monte Carlo noise. `Nugget 1 km` reports $\gamma(1\text{ km})$ and its percentage of the variogram sill; `PR` is the covariance participation ratio on base land embeddings.
-- **Browser WebGPU and WASM**: Headless Chrome on Apple Silicon Metal WebGPU (`shader-f16=true`) over `N = 3,076` points, comparing `onnxruntime-web@1.31.1` against `1.20.1`.
+1. **Numerical fidelity and probing.** On `satclip-air-temp` (`N = 3,076`), we recorded cosine similarity and max absolute error against FP32, median CPU latency over 3 runs after 1 warmup on ONNX Runtime 1.32.0, and 5-fold Ridge $R^2$ (`neuralftw.probes.linear_probe_score`, `random` and `spatial 10°` splits, `seed=0`).
+2. **Spatial scale and geometry.** On `worldclim-bio1` land points (`N = 18,068`), we evaluated 48 log-spaced geodesic lags from `1 km` to `8,000 km` (`pairs_per_lag = 1024`, `seed=0`) using identical anchor-offset pairs across variants so `ΔHS (%)` carries zero Monte Carlo noise. `Nugget 1 km` gives $\gamma(1\text{ km})$ and its share of the variogram sill, while `PR` gives the covariance participation ratio on base land embeddings.
+3. **Browser WebGPU and WASM.** In headless Chrome on Apple Silicon Metal WebGPU (`shader-f16=true`, `N = 3,076`), we compared `onnxruntime-web@1.31.1` against `1.20.1`.
 
 ## Results: MIND (64-d, 256-d, and 3072-d Prefixes)
 
@@ -90,35 +97,48 @@ Metrics were collected under three protocols:
 
 ## Findings
 
-### Weight-only `MatMulNBits` vs. dynamic activation quantization on SIREN nuggets
+### Weight-only `MatMulNBits` avoids SIREN nugget spikes
 
-Dynamic INT8 (`int8_dyn`) quantizes intermediate activations per tensor into 8-bit integer grids before each linear layer. Because periodic SIREN and H-SIREN layers map small activation perturbations through `sin(x)` across many residual or sequential layers, step discontinuities in the activation grid inject local jitter between points separated by 1 km. On `mind`, `int8_dyn` increases the 1 km semivariogram nugget $\gamma(1\text{ km})$ by 21.4× on the 64-d slice (`0.0241` to `0.5162`), 24.6× on 256-d (`0.1309` to `3.221`), and 25.7× on 3072-d (`2.312` to `59.52`), while pulling worst-case cosine similarity down to `0.74856`. On 16-layer `climplicit`, the 1 km nugget increases by 37.5× (`0.0286` to `1.074`), `min_cos` falls to `0.42069`, and spatial 10° $R^2$ drops by `-0.0054`. Even shallow or ReLU models show smaller nugget increases under `int8_dyn` (`4.3×` on `satclip-vit16-l40`, `3.3×` on `sled-s1-s2-ls`).
+Dynamic INT8 (`int8_dyn`) quantizes intermediate activations per tensor onto an 8-bit integer grid before each linear layer.
+Periodic SIREN and H-SIREN networks push those discrete activation steps through `sin(x)` across many layers, injecting jitter between points 1 km apart.
+Under `int8_dyn`, the 1 km nugget $\gamma(1\text{ km})$ jumps 21.4–25.7× across `mind` slices and 37.5× on 16-layer `climplicit` (where `min_cos` drops to `0.42069` and spatial 10° $R^2$ falls by `-0.0054`).
+Even shallow or ReLU encoders show 3.3–4.3× nugget increases under `int8_dyn`.
+In addition, `onnxruntime-web` has no WebGPU kernel for dynamic INT8, forcing `geoclip / int8_dyn` onto WASM (`1140.0 ms`) and causing `mind / int8_dyn` to run out of memory in Chrome.
 
-Weight-only `MatMulNBits` avoids activation discretization by keeping activations in FP32 and dequantizing weights per block during matrix multiplication. Across all five models, `int8_nbits` reduces file size by ~3.8× while preserving the 1 km nugget (`2.313` vs. `2.312` on `mind` 3072-d; `0.0288` vs. `0.0286` on `climplicit`; `0.00795` vs. `0.00795` on `satclip-vit16-l40`), holding `|ΔHS| <= 0.09%`, keeping `mean_cos >= 0.99965`, and changing spatial 10° $R^2$ by at most `-0.0003` (and `+0.0028` on `sled-s1-s2-ls`). Weight-only `int4_nbits` also preserves the 1 km nugget without spiking, though 4-bit weight noise reduces cosine similarity on deep periodic models (`mean_cos = 0.92878` on `climplicit` and `0.91984` on `mind` 3072-d at `bs=128`, improving to `0.93875` at `bs=32`) and shifts spatial 10° $R^2$ by `-0.0012` to `-0.0117`.
+Weight-only `MatMulNBits` keeps activations in FP32 and dequantizes weights per block during matrix multiplication.
+Across all five models, `int8_nbits` cuts file size by ~3.8× while preserving the 1 km nugget, holding `|ΔHS| <= 0.09%`, keeping `mean_cos >= 0.99965`, and changing spatial 10° $R^2$ by at most `-0.0003`.
+Weight-only `int4_nbits` also avoids nugget spikes, though 4-bit weight noise lowers `mean_cos` on deep periodic models (`0.92878` on `climplicit`; `0.91984` on `mind` 3072-d at `bs=128`, rising to `0.93875` at `bs=32`) and shifts spatial 10° $R^2$ by `-0.0012` to `-0.0117`.
 
-Dynamic INT8 also lacks a WebGPU kernel in `onnxruntime-web`, so `geoclip / int8_dyn` falls back to WASM (`1140.0 ms` vs. `84.4 ms` for `int8_nbits` on WebGPU) and `mind / int8_dyn` runs out of memory in Chrome.
+### Keep positional encodings and first SIREN layers in FP32
 
-### Keeping positional encodings and first SIREN layers in FP32
+Coordinate projections, trig ops (`Sin`, `Cos`, `Sinh`), and the first `w0 = 30` SIREN/H-SIREN layer amplify rounding error before downstream layers can average it out.
+Using `onnxconverter_common.float16.convert_float_to_float16` with block lists still inserts FP16 casts between blocked nodes, which dropped `geoclip` to `min_cos = 0.4743` (`mean_cos = 0.9158`) and `mind` 3072-d to `min_cos = 0.9705` (`max_diff = 2.29`).
 
-Coordinate projections (`EqualEarth`, RFF `MatMul`, spherical harmonics), trigonometric activations (`Sin`, `Cos`, `Sinh`), and the first `w0 = 30` SIREN/H-SIREN layer amplify rounding error before downstream layers can average it out. Using `onnxconverter_common.float16.convert_float_to_float16` with `op_block_list` and `node_block_list` did not isolate those operations reliably because the converter still inserts FP16 casts on tensors passed between blocked nodes; on our benchmark, that behavior degraded `geoclip` to `min_cos = 0.4743` (`mean_cos = 0.9158`) and `mind` 3072-d to `min_cos = 0.9705` (`max_diff = 2.29`).
+Wrapping only hidden `Gemm` nodes with explicit FP32-to-FP16 and FP16-to-FP32 casts leaves every projection, trig op, and first-layer SIREN weight in FP32.
+This `fp16_mixed` layout halves file size with `min_cos >= 0.99999`, `0.00%` half-sill drift, and zero $R^2$ loss across all five models.
+Because CPUs lack fast FP16 `Gemm` and pay cast overhead, `fp16_mixed` is slower than FP32 on CPU (`1524.3 ms` vs. `358.8 ms` on `mind`); its speedup appears on WebGPU with `shader-f16`.
 
-Wrapping only non-excluded hidden `Gemm` nodes with explicit FP32-to-FP16 input casts and FP16-to-FP32 output casts leaves every positional encoding, trigonometric op, and first-layer SIREN weight untouched in FP32. That hidden-only `fp16_mixed` graph cuts model size in half (`432.29` to `216.20 MiB` on `mind`, `36.20` to `18.15 MiB` on `geoclip`) while maintaining `min_cos >= 0.99999`, `mean_cos = 1.00000`, `0.00%` half-sill drift, and `0.0000` $R^2$ change on every tested model. On CPU, however, `fp16_mixed` is slower than FP32 (`1524.3 ms` vs. `358.8 ms` on `mind`) because CPU execution lacks native FP16 `Gemm` throughput and pays cast overhead; its speed advantage appears on WebGPU with `shader-f16`.
+The `satclip-vit16-l40` ablation shows why protecting `layers.0` (`512 x 1600`, most of the checkpoint) matters at lower precision.
+Quantizing `layers.0` at 8 bits shrinks the file from `5.15 MiB` to `2.87 MiB` with `ΔR^2 = -0.0001`, whereas quantizing it at 4 bits widens the spatial 10° $R^2$ drop from `-0.0012` to `-0.0048`.
 
-The `satclip-vit16-l40` ablation illustrates the size-versus-precision tradeoff for the first `w0 = 30` layer (`layers.0`, shape `512 x 1600`), which holds most of that model's weights. Quantizing `layers.0` under `int8_nbits_incl_l0` reduces file size from `5.15 MiB` to `2.87 MiB` with `mean_cos = 0.99999` and `ΔR^2 = -0.0001`, whereas quantizing `layers.0` at 4 bits (`int4_nbits_incl_l0`) widens the spatial 10° $R^2$ drop from `-0.0012` to `-0.0048`. Protecting `layers.0` by default preserves fidelity across all bit widths.
+### Browser WebGPU runtime and block size
 
-### Browser WebGPU runtime (`onnxruntime-web@1.31.1`) and block size
+Upgrading `onnxruntime-web` from `1.20.1` to `1.31.1` cuts WebGPU latency 8–14× on FP32 and `fp16_mixed` (`geoclip / fp16_mixed`: `148.0 ms` to `15.6 ms`; `mind / fp16_mixed`: `1911.2 ms` to `132.1 ms`).
+Version `1.31.1` also fixes 4-bit WebGPU corruption (`geoclip / int4_nbits` was `cos = -0.154` on `1.20.1` vs. `0.967955` on `1.31.1`) and adds WebGPU and WASM support for 8-bit `MatMulNBits`.
 
-Upgrading `onnxruntime-web` from `1.20.1` to `1.31.1` yields 8–14× lower WebGPU latency on FP32 and Mixed-FP16 graphs: `geoclip / fp32` drops from `167.4 ms` to `20.3 ms` (8.2×), `geoclip / fp16_mixed` drops from `148.0 ms` to `15.6 ms` (9.5×), and `mind / fp16_mixed` drops from `1911.2 ms` to `132.1 ms` (14.5×). Version `1.31.1` also resolves two blockers in `1.20.1`: it fixes 4-bit WebGPU output corruption (`geoclip / int4_nbits` yielded `cos = -0.154` on `1.20.1` versus `0.967955` on `1.31.1`) and adds WebGPU and WASM support for 8-bit `MatMulNBits` (`bits=8`).
+Because `mind / fp32` (`432.29 MiB`) runs out of memory in Chrome on both WebGPU and WASM, browser deployment requires quantization.
+On `onnxruntime-web@1.31.1`, `mind / fp16_mixed` (`216.20 MiB`) is fastest on WebGPU (`132.1 ms`), while `mind / int8_nbits (bs=128)` (`112.49 MiB`) halves the download again (`836.1 ms`, `cos = 0.99987` at 64-d).
+For 4-bit browser deployment, `block_size=32` (`69.46 MiB`) outperforms `block_size=128` (`58.07 MiB`) on both speed and accuracy.
+It runs 3.2× faster on WebGPU (`243.2 ms` vs. `788.2 ms`), cuts 64-d spatial 10° $R^2$ loss from `-0.0071` to `-0.0027`, and is the only `mind` variant that runs under WASM (`1313.9 ms` at `B = 256`).
+For 8-bit `MatMulNBits`, `bs=128` is 3.5× faster on WebGPU than `bs=32` (`836.1 ms` vs. `2967.4 ms`), so `bs=128` remains the default.
 
-Because `mind / fp32` (`432.29 MiB`) triggers Chrome out-of-memory failures on both WebGPU and WASM, quantization is required to run MIND in a browser. On `onnxruntime-web@1.31.1`, `mind / fp16_mixed` (`216.20 MiB`) is fastest on WebGPU at `132.1 ms` (`cos = 0.99977` at 64-d), while `mind / int8_nbits (bs=128)` (`112.49 MiB`) halves the download size again at `836.1 ms` (`cos = 0.99987` at 64-d). For 4-bit browser deployment, `block_size=32` (`69.46 MiB`) is strongly preferable to `block_size=128` (`58.07 MiB`): it runs 3.2× faster on WebGPU (`243.2 ms` vs. `788.2 ms`), improves 64-d `mean_cos` from `0.98734` to `0.99069` and spatial 10° $R^2$ drift from `-0.0071` to `-0.0027`, and is the only MIND variant that also runs under WASM (`1313.9 ms` at `B = 256`). For 8-bit `MatMulNBits`, the reverse holds on WebGPU: `bs=128` (`836.1 ms`) is 3.5× faster than `bs=32` (`2967.4 ms`), so `bs=128` remains the default.
+## Recommended Defaults and Export Commands
 
-## Practical Defaults and Export Usage
+- **CPU (4× smaller, near-lossless):** `--quantize int8` (`block_size=128`).
+- **WebGPU (2× smaller, lowest latency, lossless):** `--quantize fp16` with `onnxruntime-web>=1.31.1`.
+- **Bandwidth- or memory-limited WebGPU / WASM (6–7× smaller):** `--quantize int4 --block-size 32` with `onnxruntime-web>=1.31.1`.
 
-- **CPU deployment (4× smaller, near-lossless)**: `--quantize int8` (`block_size=128`).
-- **WebGPU deployment (2× smaller, fastest GPU latency, lossless accuracy)**: `--quantize fp16` with `onnxruntime-web>=1.31.1`.
-- **Bandwidth- or memory-constrained WebGPU / WASM fallback (6–7× smaller)**: `--quantize int4 --block-size 32` with `onnxruntime-web>=1.31.1`.
-
-[`scripts/export_onnx.py`](../scripts/export_onnx.py) implements the hidden-only FP16 `Gemm` wrapper and the `Gemm -> MatMul + Add` rewrite, initializer deduplication, and `MatMulNBitsQuantizer` pipeline with automatic protection of positional encodings and first `w0 = 30` SIREN/H-SIREN layers:
+[`scripts/export_onnx.py`](../scripts/export_onnx.py) applies the hidden-only FP16 `Gemm` wrapper, `Gemm -> MatMul + Add` rewrite, initializer deduplication, and `MatMulNBitsQuantizer` with automatic protection for positional encodings and first `w0 = 30` SIREN/H-SIREN layers:
 
 ```bash
 # Mixed FP16 for WebGPU (writes staging/mind/model_fp16.onnx)
