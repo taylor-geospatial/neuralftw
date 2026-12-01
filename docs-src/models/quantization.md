@@ -86,22 +86,49 @@ Because NeRF-Earth models combine multiresolution spherical hash tables (`Gather
 - **`int8`**: hidden linear layers use `MatMulNBits` INT8 (`block_size=128`); hash tables use per-column unsigned INT8 affine dequantization.
 - **`int4`**: hidden linear layers use `MatMulNBits` INT4 (`block_size=32`); hash tables use row-block (`bs=128`) 4-bit nibble packing (`2 x uint4` per byte) unpacked with standard opset-18 FP32 arithmetic.
 
-For `nerf-earth-n10`, `fp32` and `fp16` exceed protobuf's 2 GiB single-file limit and store tensors in companion `.onnx.data` sidecars (auto-downloaded by `neuralftw.get_model(..., backend='onnx')`), whereas `int8` (`1,080.17 MiB`) and `int4` (`611.47 MiB`, 7.0× smaller) fit into single self-contained `.onnx` files. Measured across global test batches (`B = 1, 7, 32` covering cities, equator, `±89.9°` poles, and `±180°` antimeridian):
+For `nerf-earth-n10`, `fp32` and `fp16` exceed protobuf's 2 GiB single-file limit and store tensors in companion `.onnx.data` sidecars (`neuralftw.get_model(..., backend='onnx')` auto-downloads the sidecar and hardlinks both files together so ONNX Runtime >= 1.21 accepts Hugging Face Hub cache symlinks), whereas `int8` (`1,080.17 MiB`, 4.0× smaller) and `int4` (`611.47 MiB`, 7.0× smaller) fit into single self-contained `.onnx` files.
+We ran the same `satclip-air-temp` probing and paired `worldclim-bio1` variogram protocol on an NVIDIA L4 GPU (`CUDAExecutionProvider`, `N = 3,076` median latency):
 
-| Model | Variant | Size (MiB) | Format | `max_diff` | `min_cos` |
-|---|---|---:|---|---:|---:|
-| **`nerf-earth-n10`** (`1023-d`) | `fp32` | 4,306.15 | `.onnx` + `.data` | `5.96e-05` | `0.99999993` |
-| | `fp16` | 2,154.11 | `.onnx` + `.data` | `1.29e-04` | `0.99999988` |
-| | `int8` | 1,080.17 | Single file | `3.74e-03` | `0.99977778` |
-| | `int4` (`bs=32`) | 611.47 | Single file | `1.68e-02` | `0.99416268` |
-| **`nerf-earth-smooth-global`** (`256-d`) | `fp32` | 6.36 | Single file | `8.42e-07` | `1.00000000` |
-| | `fp16` | 3.58 | Single file | `2.80e-04` | `0.99999890` |
-| | `int8` | 2.24 | Single file | `4.12e-03` | `0.99983064` |
-| | `int4` (`bs=32`) | 1.68 | Single file | `5.25e-02` | `0.95641043` |
-| **`nerf-earth-hashgrid-depth4`** (`256-d`) | `fp32` | 7.36 | Single file | `1.14e-06` | `1.00000000` |
-| | `fp16` | 4.09 | Single file | `5.50e-04` | `0.99999403` |
-| | `int8` | 2.50 | Single file | `9.13e-03` | `0.99904736` |
-| | `int4` (`bs=32`) | 1.84 | Single file | `9.28e-02` | `0.86430142` |
+| Model | Variant | Size (MiB) | Format | L4 (ms) | `min_cos` | `mean_cos` | `max_diff` | Rand $R^2$ (`Δ`) | Spat 10° $R^2$ (`Δ`) | Half-Sill (km) | `ΔHS (%)` | Nugget 1 km (`% sill`) | `PR` |
+|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`nerf-earth-n10`** (`1023-d`) | `fp32` | 4,306.15 | `.onnx` + `.data` | 20.3 | 1.00000 | 1.00000 | 0.0000 | 0.9518 (+0.0000) | 0.9214 (+0.0000) | 677.4 | +0.00% | 0.00094 (0.28%) | 16.52 |
+| | `fp16` | 2,154.11 | `.onnx` + `.data` | 17.8 | 1.00000 | 1.00000 | 0.0002 | 0.9518 (-0.0000) | 0.9214 (-0.0000) | 677.4 | -0.00% | 0.00094 (0.28%) | 16.52 |
+| | `int8` | 1,080.17 | Single file | 22.3 | 0.99945 | 0.99989 | 0.0080 | 0.9516 (-0.0001) | 0.9213 (-0.0001) | 677.7 | +0.05% | 0.00094 (0.28%) | 16.51 |
+| | `int4` (`bs=32`) | 611.47 | Single file | 23.0 | 0.98811 | 0.99816 | 0.0322 | 0.9498 (-0.0020) | 0.9178 (-0.0035) | 679.5 | +0.31% | 0.00095 (0.28%) | 16.30 |
+| **`nerf-earth-smooth-global`** (`256-d`) | `fp32` | 6.36 | Single file | 3.6 | 1.00000 | 1.00000 | 0.0000 | 0.9557 (+0.0000) | 0.9332 (+0.0000) | 1646.5 | +0.00% | 0.00000 (0.00%) | 5.57 |
+| | `fp16` | 3.58 | Single file | 3.7 | 1.00000 | 1.00000 | 0.0004 | 0.9556 (-0.0000) | 0.9332 (+0.0000) | 1646.5 | +0.00% | 0.00000 (0.00%) | 5.57 |
+| | `int8` | 2.24 | Single file | 3.6 | 0.99960 | 0.99985 | 0.0051 | 0.9556 (-0.0000) | 0.9329 (-0.0003) | 1646.5 | -0.00% | 0.00000 (0.00%) | 5.58 |
+| | `int4` (`bs=32`) | 1.68 | Single file | 4.0 | 0.91701 | 0.96478 | 0.0765 | 0.9549 (-0.0008) | 0.9316 (-0.0016) | 1651.6 | +0.31% | 0.00000 (0.00%) | 5.60 |
+| **`nerf-earth-hashgrid-depth4`** (`256-d`) | `fp32` | 7.36 | Single file | 3.6 | 1.00000 | 1.00000 | 0.0000 | 0.9452 (+0.0000) | 0.9144 (+0.0000) | 1531.1 | +0.00% | 0.00000 (0.00%) | 11.22 |
+| | `fp16` | 4.09 | Single file | 3.4 | 0.99998 | 1.00000 | 0.0015 | 0.9452 (+0.0000) | 0.9142 (-0.0001) | 1531.0 | -0.00% | 0.00000 (0.00%) | 11.22 |
+| | `int8` | 2.50 | Single file | 3.5 | 0.99348 | 0.99912 | 0.0205 | 0.9451 (-0.0001) | 0.9139 (-0.0005) | 1531.4 | +0.02% | 0.00000 (0.00%) | 11.20 |
+| | `int4` (`bs=32`) | 1.84 | Single file | 4.1 | 0.51240 | 0.85091 | 0.2015 | 0.9449 (-0.0003) | 0.9187 (+0.0043) | 1593.2 | +4.06% | 0.00000 (0.00%) | 10.97 |
+
+Across all three encoders, `fp16` and `int8` leave variogram half-sill (`|ΔHS| <= 0.05%`), 1 km nugget, participation ratio, and `satclip-air-temp` $R^2$ (`|Δ| <= 0.0005`) intact.
+At 4 bits, `nerf-earth-n10` holds `mean_cos = 0.99816` (`min_cos = 0.98811`, `ΔHS = +0.31%`) with no nugget inflation (`0.28%` vs. `0.28%`), whereas the compact 256-d `nerf-earth-hashgrid-depth4` is more sensitive to 4-bit hash-table packing (`mean_cos = 0.85091`, `ΔHS = +4.06%`).
+
+### Full 63-Dataset CoordBench: `nerf-earth` `FP32` vs. `INT8` vs. `INT4`
+
+To verify whether 4× (`int8`, `1,080 MiB`) and 7× (`int4`, `611 MiB`) compression retain `nerf-earth`'s downstream ranking across the full benchmark suite, we evaluated both single-file quantized ONNX variants across all 63 CoordBench datasets and all 12 split regimes (`808` rows each; macro-averaged per dataset).
+When substituted for `fp32` against the other 42 full-coverage encoders in `results/coordbench_results.csv`, both `int8` and `int4` remain **#1 overall** at every spatial holdout scale from `0°` to `40°`:
+
+| Split Regime | Datasets | `fp32` (`4,306 MiB`) | `int8` (`1,080 MiB`) | `int8 Δ` (median) | `int4` (`611 MiB`) | `int4 Δ` (median) |
+|---|---:|---:|---:|---:|---:|---:|
+| **Random (`0°`)** | 57 | 0.7247 | 0.7246 | -0.0001 (-0.0001) | 0.7230 | -0.0017 (-0.0012) |
+| **Spatial `1°`** | 57 | 0.6911 | 0.6910 | -0.0000 (-0.0002) | 0.6886 | -0.0024 (-0.0016) |
+| **Spatial `2°`** | 57 | 0.6680 | 0.6679 | -0.0001 (-0.0001) | 0.6656 | -0.0024 (-0.0018) |
+| **Spatial `5°`** | 57 | 0.6290 | 0.6297 | +0.0007 (-0.0002) | 0.6221 | -0.0069 (-0.0014) |
+| **Spatial `10°`** | 57 | 0.5932 | 0.5948 | +0.0016 (-0.0001) | 0.5823 | -0.0109 (-0.0016) |
+| **Spatial `20°`** | 57 | 0.5434 | 0.5442 | +0.0008 (+0.0000) | 0.5333 | -0.0101 (-0.0031) |
+| **Spatial `40°`** | 57 | 0.4654 | 0.4725 | +0.0071 (+0.0001) | 0.4616 | -0.0037 (-0.0020) |
+| **Official** | 6 | 0.6393 | 0.6392 | -0.0001 (-0.0002) | 0.6386 | -0.0007 (-0.0006) |
+| **Urban stratified** | 8 | 0.7764 | 0.7747 | -0.0018 (-0.0003) | 0.7755 | -0.0010 (-0.0024) |
+| **Rural stratified** | 8 | 0.9196 | 0.9196 | -0.0000 (-0.0001) | 0.9188 | -0.0008 (-0.0010) |
+| **Train urban -> Rural** | 8 | 0.3246 | 0.3240 | -0.0006 (-0.0004) | 0.3021 | -0.0225 (-0.0093) |
+| **Train rural -> Urban** | 8 | 0.2032 | 0.2087 | +0.0056 (+0.0010) | 0.2333 | +0.0301 (-0.0030) |
+
+- **`int8` is effectively lossless across CoordBench:** median per-dataset drift is within `±0.0002` at every scale (`0°–40°`), worst random-split drop is `-0.0013` (`places-diabetes`), worst spatial-`10°` drop is `-0.0037` (`places-chd`), and the three multilabel species benchmarks (`sinr-iucn`, `sinr-snt`, `geolifeclef-pa`) shift by at most `0.0001` mAP.
+- **`int4` trades a small tail on regional spatial extrapolation for a 7× smaller single file:** median per-dataset drop is only `-0.0012` at `0°` and `-0.0016` at `10°` (species mAP stays within `-0.0016` to `+0.0014`), while three regional spatial-`10°` benchmarks (`dm-ethiopia_crops` `-0.2345`, `california-housing` `-0.1441`, `mosaiks-elevation` `-0.1135`) account for most of the `-0.0109` mean gap. Even with those three outliers, `nerf-earth` `int4` still leads the next non-NeRF-Earth model (`mind-3072`) by `+0.062` at `0°` (`0.7230` vs. `0.6610`) and `+0.164` at `10°` (`0.5823` vs. `0.4182`).
 
 ## Results: Chrome WebGPU and WASM (`N = 3,076`)
 

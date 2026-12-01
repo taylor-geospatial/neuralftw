@@ -20,7 +20,7 @@ The bundled **CoordBench** harness evaluates models across 63 georeferenced data
   <img src="docs/assets/coordbench_overview.png" alt="Global MIND PCA embedding map and CoordBench spatial decay across 54 datasets" width="100%" />
 </p>
 
-> Spatial interpolators (`RFSI`, `Kriging`, `Nyström Matérn`) lead on i.i.d. random splits (`0°`), whereas pretrained geographic INRs (`NeRF-Earth`, `MIND+CP`, `MIND`, `GeoCLIP`, `GT-Loc`) hold up much better under `5°–40°` spatial holdouts. See all 49 configs on the [live leaderboard](https://research.taylorgeospatial.org/neuralftw/).
+> Pretrained geographic INRs (`NeRF-Earth (n10)`, `MIND+CP`, `MIND`, `GeoCLIP`) hold up far better under `5°–40°` spatial holdouts than spatial interpolators (`RFSI`, `Kriging`, `Nyström Matérn`), which excel on i.i.d. random splits (`0°`) but decay steeply out-of-region. See all 49 configs across 63 datasets on the [live leaderboard](https://research.taylorgeospatial.org/neuralftw/).
 
 ## Quickstart
 
