@@ -4,6 +4,7 @@
 """Optional ONNX Runtime inference backend for location encoders."""
 
 import os
+import shutil
 from collections.abc import Sequence
 from typing import Any, Literal
 
@@ -148,6 +149,31 @@ _PRESET_SLICE_DIMS: dict[str, int] = {'mind': 64}
 _PRESET_DEFAULT_MONTHS: dict[str, tuple[int, ...]] = {'climplicit': (3, 6, 9, 12)}
 
 
+def _materialize_external_onnx(model_path: str, data_path: str) -> str:
+    """Ensure external-data ONNX files resolve inside one directory for ORT >= 1.21.
+
+    Hugging Face Hub caches snapshots as symlinks into separate blob directories,
+    which triggers ONNX Runtime's external-data path escape check. Hardlinking both
+    targets into a sibling ``.ort_ext`` directory avoids duplicating multi-GB files
+    while giving both files the same canonical parent directory.
+    """
+    real_model = os.path.realpath(model_path)
+    real_data = os.path.realpath(data_path)
+    if os.path.dirname(real_model) == os.path.dirname(real_data):
+        return model_path
+    stage_dir = os.path.join(os.path.dirname(os.path.abspath(model_path)), '.ort_ext')
+    os.makedirs(stage_dir, exist_ok=True)
+    staged_model = os.path.join(stage_dir, os.path.basename(model_path))
+    staged_data = os.path.join(stage_dir, os.path.basename(data_path))
+    for src, dst in ((real_model, staged_model), (real_data, staged_data)):
+        if not os.path.exists(dst):
+            try:
+                os.link(src, dst)
+            except OSError:
+                shutil.copy2(src, dst)
+    return staged_model
+
+
 class ONNXLocationEncoder(LocationEncoder):
     """ONNX Runtime inference backend for exported location encoders.
 
@@ -227,7 +253,8 @@ class ONNXLocationEncoder(LocationEncoder):
         elif repo_id is not None and filename is not None:
             resolved_path = hf_download(repo_id, filename)
             if filename in _EXTERNAL_DATA_FILES:
-                hf_download(repo_id, f'{filename}.data')
+                data_path = hf_download(repo_id, f'{filename}.data')
+                resolved_path = _materialize_external_onnx(resolved_path, data_path)
         else:
             raise ValueError(
                 'Either model_path or both repo_id and filename must be provided.'
