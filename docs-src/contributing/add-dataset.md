@@ -9,7 +9,7 @@ You can either recommend a dataset in an issue or contribute the Parquet table a
 
 1. Dataset name, source paper or URL, and license (must allow public redistribution or reproducible automated download).
 2. Spatial extent (global, continental, or regional) and approximate sample count `N`.
-3. Target variable(s) and task type (`regression`, `multi-target regression`, or `classification` with class count).
+3. Target variable(s) and task type (`regression`, `multi-target regression`, `classification` with class count, or `multilabel`).
 4. What gap it fills, such as an underrepresented domain (hydrology, marine, urban mobility, cryosphere, biodiversity) or a distinct spatial scale.
 
 ## Option 2: Contribute a Dataset Directly

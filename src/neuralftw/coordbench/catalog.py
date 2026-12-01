@@ -61,6 +61,12 @@ CDC_PLACES_MEASURES: dict[str, str] = {
     'high_chol': 'HIGHCHOL',
 }
 
+SPECIES_BENCHMARKS: dict[str, str] = {
+    'sinr-iucn': 'sinr_iucn',
+    'sinr-snt': 'sinr_snt',
+    'geolifeclef-pa': 'geolifeclef_pa',
+}
+
 FAMILY_BENCHMARKS: dict[str, tuple[str, ...]] = {
     'pdfm': ('pdfm-conus27',),
     'air_temp': ('satclip-air-temp',),
@@ -88,6 +94,7 @@ FAMILY_BENCHMARKS: dict[str, tuple[str, ...]] = {
     'worldclim': ('worldclim-bio1', 'worldclim-bio12'),
     'soilgrids': ('soilgrids-soc', 'soilgrids-phh2o'),
     'deepmind': tuple(f'dm-{stem}' for stem in DEEPMIND_EVAL_CONFIGS),
+    'species': tuple(SPECIES_BENCHMARKS),
 }
 
 OFFICIAL_FAMILIES: tuple[str, ...] = (
@@ -152,6 +159,7 @@ __all__ = (
     'DEEPMIND_EVAL_CONFIGS',
     'FAMILY_BENCHMARKS',
     'OFFICIAL_FAMILIES',
+    'SPECIES_BENCHMARKS',
     'SUSTAINBENCH_TASKS',
     'URBAN_RURAL_BENCHMARKS',
     'USAVARS_LABELS',

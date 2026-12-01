@@ -96,7 +96,7 @@ Add `tests/models/test_<model_slug>.py` covering:
 
 ### 5. Run CoordBench and Open a PR
 
-Evaluate the model on the full 60-dataset suite, or open a PR with the encoder and tests first so a maintainer can run the sweep:
+Evaluate the model on the full 63-dataset suite, or open a PR with the encoder and tests first so a maintainer can run the sweep:
 
 ```bash
 neuralftw coord \

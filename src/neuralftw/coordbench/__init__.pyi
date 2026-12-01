@@ -10,6 +10,7 @@ from .catalog import (
     DEEPMIND_EVAL_CONFIGS,
     FAMILY_BENCHMARKS,
     OFFICIAL_FAMILIES,
+    SPECIES_BENCHMARKS,
     SUSTAINBENCH_TASKS,
     URBAN_RURAL_BENCHMARKS,
     USAVARS_LABELS,
@@ -36,6 +37,7 @@ from .datasets import (
     CoordBenchmark,
     load_benchmarks,
     load_config,
+    load_species,
 )
 from .leaderboard import (
     METHOD_DISPLAY_OVERRIDES,
@@ -74,6 +76,7 @@ __all__: tuple[str, ...] = (
     'R2_FLOOR',
     'RESUME_KEY_COLS',
     'SOCIO',
+    'SPECIES_BENCHMARKS',
     'SUSTAINBENCH_TASKS',
     'URBAN_RURAL_BENCHMARKS',
     'USAVARS_LABELS',
@@ -101,6 +104,7 @@ __all__: tuple[str, ...] = (
     'load_benchmarks',
     'load_config',
     'load_coord_config',
+    'load_species',
     'parse_coord_config',
     'run_coordbench',
     'summarize_results',

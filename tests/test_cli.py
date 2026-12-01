@@ -45,7 +45,7 @@ class TestCLIBasicsAndModels:
     def test_datasets_subcommand(self, capsys: pytest.CaptureFixture[str]) -> None:
         assert main(['datasets']) == 0
         out_all = capsys.readouterr().out
-        assert '13 all families (60 benchmarks)' in out_all
+        assert '14 all families (63 benchmarks)' in out_all
         assert 'worldclim' in out_all
         assert 'better_together' in out_all
 
