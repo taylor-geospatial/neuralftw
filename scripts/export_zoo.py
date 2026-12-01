@@ -748,6 +748,80 @@ def export_geoclosp(api: HfApi, staging: Path) -> dict[str, Any]:
     )
 
 
+def export_nerf_earth(api: HfApi, staging: Path) -> list[dict[str, Any]]:
+    """Export NeRF-Earth spherical hash-grid SIREN checkpoints from calebrob6/nerf-earth."""
+    import gc
+
+    repo_id = 'calebrob6/nerf-earth'
+    rev = resolve_revision(api, repo_id)
+    specs = [
+        ('nerf-earth-n10', 'n10', 26),
+        ('nerf-earth-smooth-global', 'smooth_global_seed65', 20),
+        ('nerf-earth-hashgrid-depth4', 'hashgrid_depth4_seed54', 22),
+    ]
+    results: list[dict[str, Any]] = []
+    for model_id, src_name, expected_tensors in specs:
+        cfg_raw = json.loads(
+            Path(
+                hf_hub_download(repo_id, f'{src_name}/config.json', revision=rev)
+            ).read_text()
+        )
+        raw_tensors = load_file(
+            hf_hub_download(repo_id, f'{src_name}/model.safetensors', revision=rev)
+        )
+        tensors = {
+            k: v.float()
+            for k, v in raw_tensors.items()
+            if k.startswith(('encoding.tables.', 'location_tower.'))
+        }
+        del raw_tensors
+        assert len(tensors) == expected_tensors, (
+            f'Expected {expected_tensors} NeRF-Earth tensors for {model_id}, '
+            f'got {len(tensors)}: {list(tensors)}'
+        )
+        hg = cfg_raw['hash_grid']
+        sr = cfg_raw['siren']
+        config = {
+            'architecture': 'nerf-earth',
+            'coord_order': 'latlon',
+            'embed_dim': int(cfg_raw['embedding_dim']),
+            'output_dim': int(cfg_raw['embedding_dim']),
+            'num_levels': int(hg['num_levels']),
+            'features_per_level': int(hg['features_per_level']),
+            'log2_hashmap_size': int(hg['log2_hashmap_size']),
+            'base_resolution': int(hg['base_resolution']),
+            'finest_resolution': int(hg['finest_resolution']),
+            'include_input': bool(hg['include_input']),
+            'hidden_features': int(sr['hidden_features']),
+            'depth': int(sr['depth']),
+            'w0_first': float(sr['w0_first']),
+            'w0': float(sr['w0']),
+            'l2_normalize': True,
+            'source_repo': repo_id,
+            'source_file': f'{src_name}/model.safetensors',
+            'source_model': src_name,
+            'source_revision': rev,
+            'license': 'MIT',
+            'upstream_url': 'https://huggingface.co/calebrob6/nerf-earth',
+        }
+        results.append(
+            verify_and_save(
+                staging / model_id,
+                tensors,
+                config,
+                metadata={
+                    'format': 'pt',
+                    'source_repo': repo_id,
+                    'source_model': src_name,
+                    'source_revision': rev,
+                },
+            )
+        )
+        del tensors
+        gc.collect()
+    return results
+
+
 def _temporal_summary(model_id: str, cfg: dict[str, Any]) -> str:
     if model_id == 'climplicit':
         return (
@@ -840,6 +914,7 @@ This collection aggregates checkpoints released under their respective upstream 
 - **GT-Loc** (`gtloc`): **CC-BY-NC-4.0** (non-commercial) — Shatwell et al., *GT-Loc: A Global Geotemporal Location Encoder*, ICCV 2025 Oral (`arXiv:2507.10473`).
 - **HydroLoc** (`hydroloc`): Apache-2.0 — Isaac Corley, trained on the [`isaaccorley/hydro`](https://huggingface.co/datasets/isaaccorley/hydro) dataset (no associated paper; upstream weights at [`isaaccorley/hydroloc`](https://huggingface.co/isaaccorley/hydroloc)).
 - **GeoCLOSP-RN** (`geoclosp-rn`): **CreativeML-OpenRAIL-M** — Cambrin et al., *CLOSP: Contrastive Language-Observation-Space Pretraining* (`arXiv:2507.10403`).
+- **NeRF-Earth** (`nerf-earth-n10`, `nerf-earth-smooth-global`, `nerf-earth-hashgrid-depth4`): MIT License — Copyright (c) 2026 Caleb Robinson, trained on geotagged Wikipedia articles and Overture Maps / OpenStreetMap-derived labels (no accompanying paper; upstream weights at [`calebrob6/nerf-earth`](https://huggingface.co/calebrob6/nerf-earth)).
 """
 
 
@@ -1011,6 +1086,9 @@ def main() -> None:
 
     print('Exporting geoclosp-rn...')
     records.append(export_geoclosp(api, staging))
+
+    print('Exporting nerf-earth variants...')
+    records.extend(export_nerf_earth(api, staging))
 
     (staging / 'README.md').write_text(build_readme(records))
     manifest_path = staging / 'manifest.json'

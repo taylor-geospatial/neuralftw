@@ -20,7 +20,7 @@ The bundled **CoordBench** harness evaluates models across 63 georeferenced data
   <img src="docs/assets/coordbench_overview.png" alt="Global MIND PCA embedding map and CoordBench spatial decay across 54 datasets" width="100%" />
 </p>
 
-> Spatial interpolators (`RFSI`, `Kriging`, `Nyström Matérn`) lead on i.i.d. random splits (`0°`), whereas pretrained geographic INRs (`MIND+CP`, `MIND`, `GeoCLIP`, `GT-Loc`) hold up much better under `5°–40°` spatial holdouts. See all 46 configs on the [live leaderboard](https://research.taylorgeospatial.org/neuralftw/).
+> Spatial interpolators (`RFSI`, `Kriging`, `Nyström Matérn`) lead on i.i.d. random splits (`0°`), whereas pretrained geographic INRs (`NeRF-Earth`, `MIND+CP`, `MIND`, `GeoCLIP`, `GT-Loc`) hold up much better under `5°–40°` spatial holdouts. See all 49 configs on the [live leaderboard](https://research.taylorgeospatial.org/neuralftw/).
 
 ## Quickstart
 
@@ -50,7 +50,7 @@ fig, ax = neuralftw.plot_embedding_map(lon_g, lat_g, emb_g, land_only=True)
 ```
 
 ```bash
-neuralftw models                                        # List all 40 presets
+neuralftw models                                        # List all 43 presets
 neuralftw datasets                                      # List 63 CoordBench datasets
 neuralftw coord --model satclip --datasets worldclim \
   --methods linear --split both --cell-deg 2 10 20 40 --output results/satclip.csv --resume
@@ -70,7 +70,7 @@ neuralftw coord --model satclip --datasets worldclim \
 Full guides live at **[research.taylorgeospatial.org/neuralftw/docs](https://research.taylorgeospatial.org/neuralftw/docs/)**:
 
 - [Installation & Python API](https://research.taylorgeospatial.org/neuralftw/docs/getting-started/installation/) and [CLI Reference](https://research.taylorgeospatial.org/neuralftw/docs/getting-started/cli/)
-- [Model Zoo (40 Presets)](https://research.taylorgeospatial.org/neuralftw/docs/models/zoo/) and [ONNX Quantization Benchmarks](https://research.taylorgeospatial.org/neuralftw/docs/models/quantization/)
+- [Model Zoo (43 Presets)](https://research.taylorgeospatial.org/neuralftw/docs/models/zoo/) and [ONNX Quantization Benchmarks](https://research.taylorgeospatial.org/neuralftw/docs/models/quantization/)
 - [CoordBench Suite](https://research.taylorgeospatial.org/neuralftw/docs/benchmarks/coordbench/) and [Implicit Spatial Resolution](https://research.taylorgeospatial.org/neuralftw/docs/benchmarks/implicit-resolution/)
 - [Add a Model](https://research.taylorgeospatial.org/neuralftw/docs/contributing/add-model/) and [Add or Recommend a Dataset](https://research.taylorgeospatial.org/neuralftw/docs/contributing/add-dataset/)
 

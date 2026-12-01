@@ -52,6 +52,7 @@ from neuralftw.models.gtloc import GTLoc_Weights, gtloc
 from neuralftw.models.hydroloc import HydroLoc_Weights, hydroloc
 from neuralftw.models.lesinr import LESINR_Weights, lesinr
 from neuralftw.models.mind import MIND_Weights, mind
+from neuralftw.models.nerf_earth import NeRFEarth_Weights, nerf_earth
 from neuralftw.models.osmgraphclip import OSMGraphCLIP_Weights, osmgraphclip
 from neuralftw.models.rff_capsule import (
     GAIR_Weights,
@@ -79,6 +80,7 @@ DEFAULT_OPSET = 18
 DEFAULT_MAX_ABS_TOL = 1e-4
 DEFAULT_MIN_COS_SIM = 0.99999
 DEFAULT_BLOCK_SIZE = 128
+EXTERNAL_DATA_THRESHOLD_BYTES = 1_800_000_000
 QUANTIZE_CHOICES: tuple[str, ...] = ('none', 'fp16', 'int8', 'int4')
 QuantizeMode = Literal['none', 'fp16', 'int8', 'int4']
 _DEFAULT_PARITY_THRESHOLDS: dict[str, tuple[float, float]] = {
@@ -201,6 +203,21 @@ MODEL_SPECS: tuple[ModelSpec, ...] = (
         'geoclosp-rn',
         lambda: geoclosp(weights=GeoCLOSP_Weights.RN50_L10, device='cpu'),
         384,
+    ),
+    ModelSpec(
+        'nerf-earth-n10',
+        lambda: nerf_earth(weights=NeRFEarth_Weights.N10, device='cpu'),
+        1023,
+    ),
+    ModelSpec(
+        'nerf-earth-smooth-global',
+        lambda: nerf_earth(weights=NeRFEarth_Weights.SMOOTH_GLOBAL, device='cpu'),
+        256,
+    ),
+    ModelSpec(
+        'nerf-earth-hashgrid-depth4',
+        lambda: nerf_earth(weights=NeRFEarth_Weights.HASHGRID_DEPTH4, device='cpu'),
+        256,
     ),
     ModelSpec(
         'mind',
@@ -748,7 +765,11 @@ def _verify_webgpu_compatible(onnx_path: Path, model_id: str) -> None:
             f'(incompatible with onnxruntime-web), e.g. {double_items[:5]}'
         )
 
-    inits = {t.name: numpy_helper.to_array(t) for t in graph.initializer}
+    inits = {
+        t.name: numpy_helper.to_array(t)
+        for t in graph.initializer
+        if t.data_location != TensorProto.EXTERNAL
+    }
     neg_slices: list[str] = []
     for node in graph.node:
         if node.op_type == 'Slice' and len(node.input) >= 5:
@@ -781,17 +802,20 @@ def verify_onnx_parity(
     max_abs_tol: float = DEFAULT_MAX_ABS_TOL,
     min_cos_sim: float = DEFAULT_MIN_COS_SIM,
     reference_wrapper: nn.Module | None = None,
+    allow_external_data: bool = False,
 ) -> dict[str, Any]:
     """Verify ONNX graph validity, dynamic schema, and PyTorch/ORT numerical parity.
 
     Args:
-        onnx_path: Path to the exported self-contained ``model.onnx`` file.
+        onnx_path: Path to the exported ``model.onnx`` file.
         wrapper: PyTorch wrapper module matching the ONNX input/output contract.
         spec: Model specification.
         max_abs_tol: Maximum allowed absolute difference across all test batches.
         min_cos_sim: Minimum allowed per-sample cosine similarity.
         reference_wrapper: Optional unmodified reference PyTorch wrapper (e.g.,
             float64 spherical harmonics) checked for cosine parity alongside *wrapper*.
+        allow_external_data: Whether a companion ``<onnx_path>.data`` sidecar is
+            permitted (required when serialized weights exceed the 2 GiB protobuf limit).
 
     Returns:
         Dictionary of parity metrics and I/O schema metadata.
@@ -800,7 +824,7 @@ def verify_onnx_parity(
     _verify_webgpu_compatible(onnx_path, spec.model_id)
 
     external_data_path = Path(f'{onnx_path}.data')
-    if external_data_path.exists():
+    if external_data_path.exists() and not allow_external_data:
         raise RuntimeError(
             f'{spec.model_id}: unexpected external data file {external_data_path}'
         )
@@ -973,12 +997,371 @@ def _get_protected_linear_nodes(model_id: str, model: onnx.ModelProto) -> set[st
                 model_id.startswith(('satclip-', 'osmgraphclip-'))
                 and 'layers.0.' in w_name
             )
+            or (model_id.startswith('nerf-earth-') and 'hidden_layers.0.' in w_name)
             or (len(shape) == 2 and min(shape) <= 4)
         )
         if is_protected_siren_first:
             protected.add(node.name)
 
     return protected
+
+
+def _estimate_initializer_bytes(model: onnx.ModelProto) -> int:
+    """Estimate total raw byte size of all initializers in *model*."""
+    elem_sizes = {
+        TensorProto.FLOAT: 4,
+        TensorProto.UINT8: 1,
+        TensorProto.INT8: 1,
+        TensorProto.UINT16: 2,
+        TensorProto.INT16: 2,
+        TensorProto.INT32: 4,
+        TensorProto.INT64: 8,
+        TensorProto.BOOL: 1,
+        TensorProto.FLOAT16: 2,
+        TensorProto.DOUBLE: 8,
+        TensorProto.UINT32: 4,
+        TensorProto.UINT64: 8,
+        TensorProto.BFLOAT16: 2,
+    }
+    total = 0
+    for tensor in model.graph.initializer:
+        if tensor.raw_data:
+            total += len(tensor.raw_data)
+        else:
+            numel = 1
+            for d in tensor.dims:
+                numel *= int(d)
+            total += numel * elem_sizes.get(tensor.data_type, 4)
+    return total
+
+
+def _save_onnx_model(model: onnx.ModelProto, out_path: Path) -> bool:
+    """Save *model* to *out_path*, using external data only if > 1.8 GB."""
+    ext_path = Path(f'{out_path}.data')
+    if ext_path.exists():
+        ext_path.unlink()
+    use_external = _estimate_initializer_bytes(model) > EXTERNAL_DATA_THRESHOLD_BYTES
+    if use_external:
+        onnx.save_model(
+            model,
+            str(out_path),
+            save_as_external_data=True,
+            all_tensors_to_one_file=True,
+            location=f'{out_path.name}.data',
+            size_threshold=1024,
+        )
+    else:
+        onnx.save_model(model, str(out_path), save_as_external_data=False)
+    return use_external
+
+
+def _quantize_gather_tables(
+    model: onnx.ModelProto,
+    mode: Literal['fp16', 'int8', 'int4'],
+    *,
+    row_block_size: int = 128,
+) -> dict[str, int]:
+    """Quantize 2D float32 hash-grid ``Gather`` tables in-place.
+
+    Supports:
+    - ``fp16``: stores tables as FP16 and casts gathered rows back to FP32.
+    - ``int8``: per-column unsigned 8-bit affine quantization (``Gather(uint8)
+      -> Cast(float32) -> Mul(scale) -> Add(tmin)``).
+    - ``int4``: row-block (``row_block_size``) 4-bit nibble-packed ``uint8``
+      tables unpacked with pure opset-18 FP32 arithmetic (WebGPU/WASM-safe).
+    """
+    graph = model.graph
+    inits = {t.name: t for t in graph.initializer}
+    table_cache: dict[str, dict[str, Any]] = {}
+    new_nodes: list[onnx.NodeProto] = []
+    quantized_gathers = 0
+
+    shared_inits_added = False
+
+    def _ensure_int4_shared_consts() -> None:
+        nonlocal shared_inits_added
+        if shared_inits_added:
+            return
+        graph.initializer.extend(
+            [
+                numpy_helper.from_array(
+                    np.array(1.0 / 16.0, dtype=np.float32), name='_nftw_hash_inv16'
+                ),
+                numpy_helper.from_array(
+                    np.array(16.0, dtype=np.float32), name='_nftw_hash_16'
+                ),
+                numpy_helper.from_array(
+                    np.array([-1], dtype=np.int64), name='_nftw_hash_unsq_axis'
+                ),
+                numpy_helper.from_array(
+                    np.array(row_block_size, dtype=np.int64), name='_nftw_hash_rb_div'
+                ),
+            ]
+        )
+        shared_inits_added = True
+
+    for node in graph.node:
+        if (
+            node.op_type == 'Gather'
+            and len(node.input) >= 2
+            and 'encoding.tables.' in node.input[0]
+            and node.input[0] in inits
+            and inits[node.input[0]].data_type == TensorProto.FLOAT
+            and len(inits[node.input[0]].dims) == 2
+        ):
+            t_name = node.input[0]
+            idx_name = node.input[1]
+            out_name = node.output[0]
+            quantized_gathers += 1
+
+            if t_name not in table_cache:
+                arr = numpy_helper.to_array(inits[t_name]).astype(
+                    np.float32, copy=False
+                )
+                n_rows, n_cols = arr.shape
+                if mode == 'fp16':
+                    fp16_name = f'{t_name}__fp16'
+                    graph.initializer.append(
+                        numpy_helper.from_array(arr.astype(np.float16), name=fp16_name)
+                    )
+                    table_cache[t_name] = {'table': fp16_name}
+                elif mode == 'int8':
+                    tmin = arr.min(axis=0, keepdims=True)
+                    tmax = arr.max(axis=0, keepdims=True)
+                    scale = np.maximum(tmax - tmin, 1e-12) / 255.0
+                    q = np.clip(np.rint((arr - tmin) / scale), 0, 255).astype(np.uint8)
+                    q_name = f'{t_name}__u8'
+                    s_name = f'{t_name}__scale'
+                    m_name = f'{t_name}__tmin'
+                    graph.initializer.extend(
+                        [
+                            numpy_helper.from_array(q, name=q_name),
+                            numpy_helper.from_array(
+                                scale.reshape(1, 1, n_cols).astype(np.float32),
+                                name=s_name,
+                            ),
+                            numpy_helper.from_array(
+                                tmin.reshape(1, 1, n_cols).astype(np.float32),
+                                name=m_name,
+                            ),
+                        ]
+                    )
+                    table_cache[t_name] = {'q': q_name, 'scale': s_name, 'tmin': m_name}
+                else:
+                    if n_cols % 2 != 0 or n_rows % row_block_size != 0:
+                        raise ValueError(
+                            f'INT4 hash table {t_name} shape {(n_rows, n_cols)} '
+                            f'must have even cols and rows divisible by {row_block_size}.'
+                        )
+                    _ensure_int4_shared_consts()
+                    n_blocks = n_rows // row_block_size
+                    tb = arr.reshape(n_blocks, row_block_size, n_cols)
+                    tmin = tb.min(axis=1, keepdims=True)
+                    tmax = tb.max(axis=1, keepdims=True)
+                    scale = np.maximum(tmax - tmin, 1e-12) / 15.0
+                    q4 = np.clip(np.rint((tb - tmin) / scale), 0, 15).astype(np.uint8)
+                    q4 = q4.reshape(n_rows, n_cols)
+                    packed = (q4[:, 0::2] | (q4[:, 1::2] << 4)).astype(np.uint8)
+                    p_name = f'{t_name}__u4pack'
+                    s_name = f'{t_name}__rb_scale'
+                    m_name = f'{t_name}__rb_tmin'
+                    r_name = f'{t_name}__reshape_out'
+                    graph.initializer.extend(
+                        [
+                            numpy_helper.from_array(packed, name=p_name),
+                            numpy_helper.from_array(
+                                scale.reshape(n_blocks, n_cols).astype(np.float32),
+                                name=s_name,
+                            ),
+                            numpy_helper.from_array(
+                                tmin.reshape(n_blocks, n_cols).astype(np.float32),
+                                name=m_name,
+                            ),
+                            numpy_helper.from_array(
+                                np.array([0, 8, n_cols], dtype=np.int64), name=r_name
+                            ),
+                        ]
+                    )
+                    table_cache[t_name] = {
+                        'packed': p_name,
+                        'scale': s_name,
+                        'tmin': m_name,
+                        'reshape': r_name,
+                    }
+                del arr
+
+            info = table_cache[t_name]
+            if mode == 'fp16':
+                g_out = f'{node.name}__fp16_out'
+                g_node = helper.make_node(
+                    'Gather', [info['table'], idx_name], [g_out], name=node.name
+                )
+                g_node.attribute.extend(node.attribute)
+                new_nodes.append(g_node)
+                new_nodes.append(
+                    helper.make_node(
+                        'Cast',
+                        [g_out],
+                        [out_name],
+                        to=TensorProto.FLOAT,
+                        name=f'{node.name}__cast_fp32',
+                    )
+                )
+            elif mode == 'int8':
+                g_out = f'{node.name}__u8_out'
+                f_out = f'{node.name}__f32_out'
+                m_out = f'{node.name}__scaled'
+                g_node = helper.make_node(
+                    'Gather', [info['q'], idx_name], [g_out], name=node.name
+                )
+                g_node.attribute.extend(node.attribute)
+                new_nodes.extend(
+                    [
+                        g_node,
+                        helper.make_node(
+                            'Cast',
+                            [g_out],
+                            [f_out],
+                            to=TensorProto.FLOAT,
+                            name=f'{node.name}__cast_f32',
+                        ),
+                        helper.make_node(
+                            'Mul',
+                            [f_out, info['scale']],
+                            [m_out],
+                            name=f'{node.name}__mul_scale',
+                        ),
+                        helper.make_node(
+                            'Add',
+                            [m_out, info['tmin']],
+                            [out_name],
+                            name=f'{node.name}__add_tmin',
+                        ),
+                    ]
+                )
+            else:
+                p_out = f'{node.name}__u4_out'
+                pf_out = f'{node.name}__pf'
+                hi_scaled = f'{node.name}__hi_scaled'
+                hi_out = f'{node.name}__hi'
+                hi16_out = f'{node.name}__hi16'
+                lo_out = f'{node.name}__lo'
+                lo_u = f'{node.name}__lo_u'
+                hi_u = f'{node.name}__hi_u'
+                cat_out = f'{node.name}__cat'
+                qf_out = f'{node.name}__qf'
+                blk_idx = f'{node.name}__blk_idx'
+                s_g = f'{node.name}__s_g'
+                m_g = f'{node.name}__m_g'
+                scaled = f'{node.name}__scaled'
+                g_node = helper.make_node(
+                    'Gather', [info['packed'], idx_name], [p_out], name=node.name
+                )
+                g_node.attribute.extend(node.attribute)
+                new_nodes.extend(
+                    [
+                        g_node,
+                        helper.make_node(
+                            'Cast',
+                            [p_out],
+                            [pf_out],
+                            to=TensorProto.FLOAT,
+                            name=f'{node.name}__cast_f32',
+                        ),
+                        helper.make_node(
+                            'Mul',
+                            [pf_out, '_nftw_hash_inv16'],
+                            [hi_scaled],
+                            name=f'{node.name}__mul_inv16',
+                        ),
+                        helper.make_node(
+                            'Floor', [hi_scaled], [hi_out], name=f'{node.name}__floor'
+                        ),
+                        helper.make_node(
+                            'Mul',
+                            [hi_out, '_nftw_hash_16'],
+                            [hi16_out],
+                            name=f'{node.name}__mul_16',
+                        ),
+                        helper.make_node(
+                            'Sub',
+                            [pf_out, hi16_out],
+                            [lo_out],
+                            name=f'{node.name}__sub_lo',
+                        ),
+                        helper.make_node(
+                            'Unsqueeze',
+                            [lo_out, '_nftw_hash_unsq_axis'],
+                            [lo_u],
+                            name=f'{node.name}__unsq_lo',
+                        ),
+                        helper.make_node(
+                            'Unsqueeze',
+                            [hi_out, '_nftw_hash_unsq_axis'],
+                            [hi_u],
+                            name=f'{node.name}__unsq_hi',
+                        ),
+                        helper.make_node(
+                            'Concat',
+                            [lo_u, hi_u],
+                            [cat_out],
+                            axis=-1,
+                            name=f'{node.name}__cat_nibbles',
+                        ),
+                        helper.make_node(
+                            'Reshape',
+                            [cat_out, info['reshape']],
+                            [qf_out],
+                            name=f'{node.name}__reshape_qf',
+                        ),
+                        helper.make_node(
+                            'Div',
+                            [idx_name, '_nftw_hash_rb_div'],
+                            [blk_idx],
+                            name=f'{node.name}__blk_div',
+                        ),
+                        helper.make_node(
+                            'Gather',
+                            [info['scale'], blk_idx],
+                            [s_g],
+                            axis=0,
+                            name=f'{node.name}__gather_scale',
+                        ),
+                        helper.make_node(
+                            'Gather',
+                            [info['tmin'], blk_idx],
+                            [m_g],
+                            axis=0,
+                            name=f'{node.name}__gather_tmin',
+                        ),
+                        helper.make_node(
+                            'Mul',
+                            [qf_out, s_g],
+                            [scaled],
+                            name=f'{node.name}__mul_scale',
+                        ),
+                        helper.make_node(
+                            'Add',
+                            [scaled, m_g],
+                            [out_name],
+                            name=f'{node.name}__add_tmin',
+                        ),
+                    ]
+                )
+        else:
+            new_nodes.append(node)
+
+    if quantized_gathers > 0:
+        graph.ClearField('node')
+        graph.node.extend(new_nodes)
+        used = {inp for n in graph.node for inp in n.input}
+        kept = [t for t in graph.initializer if t.name in used]
+        graph.ClearField('initializer')
+        graph.initializer.extend(kept)
+    return {
+        'quantized_tables': len(table_cache),
+        'quantized_gathers': quantized_gathers,
+    }
 
 
 def _convert_hidden_gemm_to_fp16(
@@ -1047,7 +1430,8 @@ def _convert_hidden_gemm_to_fp16(
     kept = [t for t in graph.initializer if t.name in used]
     graph.ClearField('initializer')
     graph.initializer.extend(kept)
-    onnx.save_model(model, str(out_path), save_as_external_data=False)
+    _quantize_gather_tables(model, mode='fp16')
+    _save_onnx_model(model, out_path)
     del model
     gc.collect()
 
@@ -1175,7 +1559,11 @@ def _quantize_matmul_nbits(
     from onnxruntime.quantization import matmul_nbits_quantizer
 
     fp32_model = onnx.load(str(fp32_path), load_external_data=True)
+    table_mode: Literal['int8', 'int4'] = 'int8' if bits == 8 else 'int4'
+    table_meta = _quantize_gather_tables(fp32_model, mode=table_mode)
     mm_model, target_mm_names = _gemm_to_matmul_add(fp32_model, exclude_nodes)
+    del fp32_model
+    gc.collect()
     target_mm_set = set(target_mm_names)
     all_mm_exclude = {
         node.name
@@ -1193,11 +1581,11 @@ def _quantize_matmul_nbits(
     quant.process()
     q_model = quant.model.model
     dedup_count = _deduplicate_initializers(q_model)
-    onnx.save_model(q_model, str(out_path), save_as_external_data=False)
+    _save_onnx_model(q_model, out_path)
     nbits_nodes = sum(1 for node in q_model.graph.node if node.op_type == 'MatMulNBits')
-    del fp32_model, mm_model, quant, q_model
+    del mm_model, quant, q_model
     gc.collect()
-    return {'nbits_nodes': nbits_nodes, 'dedup_inits': dedup_count}
+    return {'nbits_nodes': nbits_nodes, 'dedup_inits': dedup_count, **table_meta}
 
 
 def export_model(
@@ -1293,6 +1681,10 @@ def export_model(
                 p.unlink()
 
         try:
+            model_bytes = sum(
+                p.numel() * p.element_size() for p in wrapper.parameters()
+            )
+            use_ext_export = model_bytes > EXTERNAL_DATA_THRESHOLD_BYTES
             with torch.no_grad():
                 torch.onnx.export(
                     wrapper,
@@ -1302,14 +1694,12 @@ def export_model(
                     input_names=input_names,
                     output_names=[_TEMP_OUTPUT_NAME],
                     dynamic_shapes=dynamic_shapes,
-                    external_data=False,
+                    external_data=use_ext_export,
                 )
 
             proto = onnx.load(str(fp32_path), load_external_data=True)
             _rename_graph_output_ssa_safe(proto, target_output_name='embedding')
-            onnx.save_model(proto, str(fp32_path), save_as_external_data=False)
-            if fp32_ext_path.exists():
-                fp32_ext_path.unlink()
+            _save_onnx_model(proto, fp32_path)
 
             if quantize != 'none':
                 protected = _get_protected_linear_nodes(spec.model_id, proto)
@@ -1347,6 +1737,7 @@ def export_model(
     actual_opset = int(opsets.get('', opset))
     del proto_meta
 
+    allow_ext = ext_data_path.exists()
     parity = verify_onnx_parity(
         onnx_path,
         wrapper,
@@ -1354,10 +1745,14 @@ def export_model(
         max_abs_tol=resolved_abs_tol,
         min_cos_sim=resolved_cos_sim,
         reference_wrapper=ref_wrapper if adapted else None,
+        allow_external_data=allow_ext,
     )
 
-    size_bytes = onnx_path.stat().st_size
+    onnx_size_bytes = onnx_path.stat().st_size
+    ext_size_bytes = ext_data_path.stat().st_size if ext_data_path.exists() else 0
+    size_bytes = onnx_size_bytes + ext_size_bytes
     digest = sha256_file(onnx_path)
+    ext_digest = sha256_file(ext_data_path) if ext_data_path.exists() else None
 
     del wrapper, ref_wrapper, encoder
     gc.collect()
@@ -1368,9 +1763,13 @@ def export_model(
         'opset': actual_opset,
         'quantize': quantize,
         'size_bytes': size_bytes,
+        'onnx_size_bytes': onnx_size_bytes,
         'sha256': digest,
         **parity,
     }
+    if ext_digest is not None:
+        record['external_data_size_bytes'] = ext_size_bytes
+        record['external_data_sha256'] = ext_digest
     if quant_meta is not None:
         record['quantization'] = quant_meta
     return record
@@ -1460,7 +1859,7 @@ def upload_onnx_models(
         repo_id=repo_id,
         repo_type='model',
         folder_path=str(staging_dir),
-        allow_patterns=[f'*/{filename}'],
+        allow_patterns=[f'*/{filename}', f'*/{filename}.data'],
         commit_message=(
             f'Add dynamic-batch ONNX exports ({filename}, opset {opset}) for '
             f'{len(model_ids)} models'

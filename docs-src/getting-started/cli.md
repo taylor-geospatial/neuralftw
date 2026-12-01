@@ -5,7 +5,7 @@ Discovery commands (`neuralftw models`, `neuralftw datasets`, and `neuralftw coo
 ## Inspecting Models and Datasets
 
 ```bash
-neuralftw models                # List all 40 presets
+neuralftw models                # List all 43 presets
 neuralftw models mind           # Print one preset YAML
 neuralftw datasets              # List dataset families and names
 neuralftw datasets --official   # List datasets with official test splits

@@ -1,0 +1,5 @@
+name: nerf-earth-hashgrid-depth4
+target: neuralftw.models.nerf_earth.NeRFEarthLocationEncoder
+kwargs:
+  weights: HASHGRID_DEPTH4
+description: NeRF-Earth depth-4 spherical hash-grid SIREN location encoder trained contrastively on Wikipedia (256-d).
