@@ -1,7 +1,7 @@
 # CoordBench Evaluation Suite
 
 **CoordBench** is NeuralFTW's downstream benchmark suite for geographic location encoders, hosted at [`taylor-geospatial/CoordBench`](https://huggingface.co/datasets/taylor-geospatial/CoordBench).
-It currently contains 60 benchmarks across 40 Parquet tables and grows as the community recommends new datasets.
+It currently contains 63 benchmarks across 43 Parquet tables and grows as the community recommends new datasets.
 Full rankings, spatial decay curves, urban/rural shift plots, and per-dataset tables live on the [CoordBench Leaderboard](https://research.taylorgeospatial.org/neuralftw/).
 
 ## Evaluation Splits (12)
@@ -30,5 +30,7 @@ CoordBench also includes non-linear probes (`knn`, `logreg`, `mlp`) and five enc
 
 Regression datasets (41) report $R^2$ (floored at `-1.0` for macro averages), Spearman $\rho$, Pearson $r$, NMAE, RMSE, and MAE.
 Classification datasets (19) report Balanced Accuracy (the leaderboard default), Accuracy, Macro F1, and Cohen's $\kappa$.
+Multi-label species distribution benchmarks (3: `sinr-iucn`, `sinr-snt`, and `geolifeclef-pa`) fit a joint multi-output ridge probe (`linear` and `chunked`) and report species-first mean Average Precision (`mAP`, averaging AP across folds with at least five positive examples per species before averaging across species; unscorable folds or splits yield `NaN` and are omitted from rankings).
+In `sinr-snt`, `NaN` entries denote locations outside a species' evaluation candidate set and are converted to absence (`0.0`) on load in `load_species`, matching the SINR/MIND multi-output ridge protocol.
 
 To suggest or submit a new benchmark, see [Add or Recommend a Dataset](../contributing/add-dataset.md).

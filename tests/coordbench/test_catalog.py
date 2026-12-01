@@ -11,6 +11,7 @@ from neuralftw.coordbench.catalog import (
     DEEPMIND_EVAL_CONFIGS,
     FAMILY_BENCHMARKS,
     OFFICIAL_FAMILIES,
+    SPECIES_BENCHMARKS,
     SUSTAINBENCH_TASKS,
     URBAN_RURAL_BENCHMARKS,
     USAVARS_LABELS,
@@ -24,12 +25,14 @@ class TestCatalog:
     def test_repo_and_counts(self) -> None:
         assert COORDBENCH_REPO == 'taylor-geospatial/CoordBench'
         assert len(OFFICIAL_FAMILIES) == 10
-        assert len(ALL_FAMILIES) == 13
+        assert len(ALL_FAMILIES) == 14
         assert set(ALL_FAMILIES) - set(OFFICIAL_FAMILIES) == {
             'better_together',
             'country',
             'ecoregions',
+            'species',
         }
+        assert len(SPECIES_BENCHMARKS) == 3
         assert len(DEEPMIND_EVAL_CONFIGS) == 15
         assert len(USAVARS_LABELS) == 7
         expected_log_labels = frozenset(
@@ -46,8 +49,8 @@ class TestCatalog:
 
         all_benches = list_benchmarks()
         official_benches = list_benchmarks(official_only=True)
-        assert len(all_benches) == 60
-        assert len(set(all_benches)) == 60
+        assert len(all_benches) == 63
+        assert len(set(all_benches)) == 63
         assert len(official_benches) == 52
         assert len(set(official_benches)) == 52
         assert set(URBAN_RURAL_BENCHMARKS) <= set(official_benches)
@@ -92,7 +95,7 @@ import neuralftw.coordbench.catalog as cat
 import neuralftw.coordbench.config as cfg
 import neuralftw.coordbench.taxonomy as tax
 
-assert len(cat.list_benchmarks()) == 60
+assert len(cat.list_benchmarks()) == 63
 assert tax.family_of('pdfm-conus27') == 'socio'
 parsed = cfg.parse_coord_config({'model': {'name': 'sincos'}})
 assert parsed.datasets == ('all',)
