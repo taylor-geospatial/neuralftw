@@ -379,3 +379,55 @@ def test_accepts_month_default_and_explicit(
     assert enc_both.encode(
         lon, lat, year=np.array([2020.0, 2021.0]), month=months
     ).shape == (2, 4)
+
+
+def test_materialize_external_onnx_hf_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    blobs_a = tmp_path / 'blobs' / 'aa'
+    blobs_b = tmp_path / 'blobs' / 'bb'
+    snap = tmp_path / 'snapshots' / 'rev1' / 'nerf-earth-n10'
+    blobs_a.mkdir(parents=True)
+    blobs_b.mkdir(parents=True)
+    snap.mkdir(parents=True)
+
+    blob_model = blobs_a / 'hash_model'
+    blob_data = blobs_b / 'hash_data'
+    blob_model.write_bytes(b'onnx-proto')
+    blob_data.write_bytes(b'external-weights')
+
+    link_model = snap / 'model.onnx'
+    link_data = snap / 'model.onnx.data'
+    link_model.symlink_to(blob_model)
+    link_data.symlink_to(blob_data)
+
+    # Symlinks pointing to distinct blob dirs are staged into one directory via hardlink
+    staged = onnx_mod._materialize_external_onnx(str(link_model), str(link_data))
+    staged_path = Path(staged)
+    assert staged_path.parent == snap / '.ort_ext'
+    assert staged_path.read_bytes() == b'onnx-proto'
+    assert (staged_path.parent / 'model.onnx.data').read_bytes() == b'external-weights'
+    assert not staged_path.is_symlink()
+
+    # Second call reuses existing staged files
+    assert (
+        onnx_mod._materialize_external_onnx(str(link_model), str(link_data)) == staged
+    )
+
+    # Cross-device OSError falls back cleanly to shutil.copy2
+    snap2 = tmp_path / 'snapshots' / 'rev2' / 'nerf-earth-n10'
+    snap2.mkdir(parents=True)
+    link_model2 = snap2 / 'model.onnx'
+    link_data2 = snap2 / 'model.onnx.data'
+    link_model2.symlink_to(blob_model)
+    link_data2.symlink_to(blob_data)
+
+    def _fail_link(_src: str, _dst: str) -> None:
+        raise OSError('EXDEV')
+
+    monkeypatch.setattr(onnx_mod.os, 'link', _fail_link)
+    staged2 = onnx_mod._materialize_external_onnx(str(link_model2), str(link_data2))
+    assert Path(staged2).read_bytes() == b'onnx-proto'
+    assert (
+        Path(staged2).parent / 'model.onnx.data'
+    ).read_bytes() == b'external-weights'
