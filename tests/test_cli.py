@@ -322,3 +322,243 @@ class TestCLICoordAndDryRun:
         # Leaderboard errors
         assert main(['leaderboard', str(tmp_path / 'missing.csv')]) == 2
         assert 'error:' in capsys.readouterr().err
+
+
+class TestCLIProfile:
+    def test_profile_dry_run_imports_no_heavy_dependencies_in_subprocess(self) -> None:
+        code = (
+            'import sys; '
+            'from neuralftw.cli import main; '
+            "rc = main(['profile', '--models', 'all', '--backends', 'all', '--dry-run']); "
+            'assert rc == 0; '
+            "heavy = [m for m in ('torch', 'numpy', 'pandas') if m in sys.modules]; "
+            'assert not heavy, f"Unexpected heavy imports: {heavy}"'
+        )
+        proc = subprocess.run(
+            [sys.executable, '-c', code], capture_output=True, text=True, check=False
+        )
+        assert proc.returncode == 0, proc.stderr
+
+    def test_profile_dry_run_plan_and_errors(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        rc = main(
+            [
+                'profile',
+                '--models',
+                'all',
+                '--backends',
+                'torch',
+                'onnx-int8',
+                '--batch-sizes',
+                '1',
+                '1024',
+                '--grid-step-deg',
+                '0.5',
+                '--matmul-precision',
+                'high',
+                '--compile-mode',
+                'reduce-overhead',
+                '--no-isolate',
+                '--dry-run',
+            ]
+        )
+        assert rc == 0
+        plan = yaml.safe_load(capsys.readouterr().out)
+        assert 'satclip' in plan['models']
+        assert 'aef' not in plan['models']
+        assert 'tessera' not in plan['models']
+        assert plan['backends'] == ['torch-eager', 'torch-compile', 'onnx-int8']
+        assert plan['batch_sizes'] == [1, 1024]
+        assert plan['grid_step_deg'] == 0.5
+        assert plan['matmul_precision'] == 'high'
+        assert plan['compile_mode'] == 'reduce-overhead'
+        assert plan['isolate'] is False
+
+        # Custom --target + --model-kwarg (with and without explicit --model)
+        rc_custom = main(
+            [
+                'profile',
+                '--model',
+                'my-nerf',
+                '--target',
+                'neuralftw.models.encoders.NeRFLocationEncoder',
+                '--model-kwarg',
+                'num_frequencies=4',
+                '--backends',
+                'torch-eager',
+                'torch-eager',
+                'torch',
+                '--dry-run',
+            ]
+        )
+        assert rc_custom == 0
+        custom_plan = yaml.safe_load(capsys.readouterr().out)
+        assert custom_plan['models'] == ['my-nerf']
+        assert custom_plan['model_kwargs'] == {'num_frequencies': 4}
+        assert custom_plan['backends'] == ['torch-eager', 'torch-compile']
+
+        rc_target_only = main(
+            [
+                'profile',
+                '--target',
+                'neuralftw.models.encoders.XYZLocationEncoder',
+                '--backends',
+                'torch-eager',
+                '--dry-run',
+            ]
+        )
+        assert rc_target_only == 0
+        target_plan = yaml.safe_load(capsys.readouterr().out)
+        assert target_plan['models'] == ['XYZLocationEncoder']
+
+        # Duplicate explicit models deduplicated
+        rc_dup = main(
+            [
+                'profile',
+                '--models',
+                'sincos',
+                'sincos',
+                '--backends',
+                'torch',
+                '--dry-run',
+            ]
+        )
+        assert rc_dup == 0
+        assert yaml.safe_load(capsys.readouterr().out)['models'] == ['sincos']
+
+        # Error cases
+        assert main(['profile', '--models', 'aef', '--dry-run']) == 2
+        assert 'streaming product' in capsys.readouterr().err
+
+        assert main(['profile', '--models', 'unknown-xyz', '--dry-run']) == 2
+        assert 'Unknown model preset' in capsys.readouterr().err
+
+        assert main(['profile', '--backends', 'tensorrt', '--dry-run']) == 2
+        assert 'Unsupported backend' in capsys.readouterr().err
+
+        assert main(['profile', '--skip-forward', '--skip-grid', '--dry-run']) == 2
+        assert 'Cannot combine' in capsys.readouterr().err
+
+        assert main(['profile', '--batch-sizes', '0', '--dry-run']) == 2
+        assert '--batch-sizes' in capsys.readouterr().err
+
+        assert main(['profile', '--grid-step-deg', '-1', '--dry-run']) == 2
+        assert '--grid-step-deg' in capsys.readouterr().err
+
+        assert main(['profile', '--grid-batch-size', '0', '--dry-run']) == 2
+        assert '--grid-batch-size' in capsys.readouterr().err
+
+        assert main(['profile', '--warmup', '-1', '--dry-run']) == 2
+        assert '--warmup' in capsys.readouterr().err
+
+        assert main(['profile', '--grid-iters', '0', '--dry-run']) == 2
+        assert '--grid-iters' in capsys.readouterr().err
+
+        assert main(['profile', '--max-batch-cap', '0', '--dry-run']) == 2
+        assert '--max-batch-cap' in capsys.readouterr().err
+
+        assert main(['profile', '--target', 'notadottedname', '--dry-run']) == 2
+        assert '--target' in capsys.readouterr().err
+
+        assert (
+            main(
+                [
+                    'profile',
+                    '--models',
+                    'a',
+                    'b',
+                    '--target',
+                    'neuralftw.models.encoders.XYZLocationEncoder',
+                    '--dry-run',
+                ]
+            )
+            == 2
+        )
+        assert 'at most one' in capsys.readouterr().err
+
+        assert (
+            main(
+                [
+                    'profile',
+                    '--models',
+                    'sincos',
+                    '--backends',
+                    'onnx-fp32',
+                    '--device',
+                    'cpu',
+                ]
+            )
+            == 2
+        )
+        assert 'No supported' in capsys.readouterr().err
+
+    def test_profile_end_to_end_and_resume(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        out_csv = tmp_path / 'profile.csv'
+        argv = [
+            'profile',
+            '--models',
+            'sincos',
+            '--backends',
+            'torch-eager',
+            '--device',
+            'cpu',
+            '--batch-sizes',
+            '4',
+            '16',
+            '--grid-step-deg',
+            '90',
+            '--grid-batch-size',
+            '8',
+            '--warmup',
+            '1',
+            '--iters',
+            '2',
+            '--grid-warmup',
+            '0',
+            '--grid-iters',
+            '1',
+            '--no-isolate',
+            '--output',
+            str(out_csv),
+            '--resume',
+        ]
+        assert main(argv) == 0
+        out = capsys.readouterr().out
+        assert 'sincos' in out
+        assert 'Wrote 3 profile row(s)' in out
+        assert out_csv.is_file()
+
+        # Re-running with --resume writes 0 new rows
+        assert main(argv) == 0
+        out2 = capsys.readouterr().out
+        assert 'Wrote 0 profile row(s)' in out2
+
+        # Run without --output prints summary table only
+        assert (
+            main(
+                [
+                    'profile',
+                    '--models',
+                    'sincos',
+                    '--backends',
+                    'torch-eager',
+                    '--device',
+                    'cpu',
+                    '--batch-sizes',
+                    '4',
+                    '--skip-grid',
+                    '--warmup',
+                    '0',
+                    '--iters',
+                    '1',
+                    '--no-isolate',
+                ]
+            )
+            == 0
+        )
+        out_stdout = capsys.readouterr().out
+        assert 'sincos' in out_stdout
+        assert 'Wrote ' not in out_stdout

@@ -1,6 +1,6 @@
 # CLI & CoordBench Runner
 
-Discovery commands (`neuralftw models`, `neuralftw datasets`, and `neuralftw coord --dry-run`) run without importing `torch`, `numpy`, or `pandas`.
+Discovery commands (`neuralftw models`, `neuralftw datasets`, `neuralftw coord --dry-run`, and `neuralftw profile --dry-run`) run without importing `torch`, `numpy`, or `pandas`.
 
 ## Inspecting Models and Datasets
 
@@ -75,6 +75,39 @@ neuralftw leaderboard results/coordbench_results.csv \
 
 - `--cls-metric`: `balanced_accuracy`, `accuracy`, `macro_f1`, `cohen_kappa`.
 - `--reg-metric`: `r2`, `spearman_r`, `pearson_r`, `nmae`.
+
+## Throughput, FLOPs/MACs, and Memory Profiling
+
+Benchmark PyTorch FP32 (`torch-eager`, `torch-compile`) and ONNX Runtime (`onnx-fp32`, `onnx-fp16`, `onnx-int8`, `onnx-int4`) across per-batch `forward()` microbenchmarks and end-to-end global coordinate grids:
+
+```bash
+# Dry-run resolved profile plan without importing torch/numpy/pandas
+neuralftw profile --models all --backends all --dry-run
+
+# Benchmark all non-product presets on CUDA with subprocess VRAM isolation and atomic CSV resume
+neuralftw profile \
+  --models all \
+  --backends all \
+  --device cuda \
+  --batch-sizes 1 8192 65536 \
+  --grid-step-deg 0.25 \
+  --matmul-precision highest \
+  --output results/profile_a100.csv \
+  --resume
+
+# Benchmark specific models across PyTorch eager/compile and ONNX INT8
+neuralftw profile \
+  --models satclip mind nerf-earth \
+  --backends torch onnx-int8 \
+  --compile-mode reduce-overhead \
+  --output results/profile_subset.csv
+```
+
+- Cloud Zarr streaming products (`aef`, `tessera`) are excluded from `--models all`.
+- Unsupported `(model, backend)` pairs (e.g. ONNX precisions absent from the zoo) are skipped automatically.
+- FLOPs/MACs are measured via PyTorch `FlopCounterMode` (GEMM/Conv/SDPA operations only; trig, hash gathers, and spherical-harmonic recurrences report `0`).
+- On CUDA devices, `--find-max-batch` (enabled by default, capped by `--max-batch-cap`) probes the largest forward batch size before OOM alongside parameter count, GMACs, throughput, and peak VRAM.
+- `--isolate` (enabled by default) runs each `(model, backend)` pair in a fresh subprocess so peak VRAM (`max_memory_allocated` / `mem_get_info`) and peak RSS stay uncontaminated across models.
 
 ## Python Runner
 
