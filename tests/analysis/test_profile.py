@@ -821,6 +821,7 @@ class TestFlopsAndMetrics:
         assert detect_hardware_name(torch.device('cpu')) == 'Xeon E5'
         assert prof_mod._peak_rss_mib() > 0.0
         monkeypatch.setattr(sys, 'platform', 'darwin')
+        assert isinstance(detect_hardware_name(torch.device('cpu')), str)
         assert prof_mod._peak_rss_mib() > 0.0
         monkeypatch.setattr(sys, 'platform', 'linux')
 
