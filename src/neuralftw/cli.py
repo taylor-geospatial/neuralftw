@@ -4,6 +4,7 @@
 """Command-line interface for NeuralFTW."""
 
 import argparse
+import math
 import sys
 from collections.abc import Sequence
 from typing import Any
@@ -22,6 +23,22 @@ from .coordbench.config import (
 from .models.registry import get_model_preset, list_models
 
 _SPATIAL_BASELINES: frozenset[str] = frozenset({'idw', 'kriging'})
+_PRODUCT_TARGET_PREFIX = 'neuralftw.models.products.'
+_PROFILE_TORCH_BACKENDS: tuple[str, ...] = ('torch-eager', 'torch-compile')
+_PROFILE_ONNX_BACKENDS: tuple[str, ...] = (
+    'onnx-fp32',
+    'onnx-fp16',
+    'onnx-int8',
+    'onnx-int4',
+)
+_PROFILE_BACKENDS: tuple[str, ...] = (*_PROFILE_TORCH_BACKENDS, *_PROFILE_ONNX_BACKENDS)
+_PROFILE_MATMUL_PRECISIONS: tuple[str, ...] = ('highest', 'high', 'medium')
+_PROFILE_COMPILE_MODES: tuple[str, ...] = (
+    'default',
+    'reduce-overhead',
+    'max-autotune',
+    'max-autotune-no-cudagraphs',
+)
 
 _MAIN_EPILOG = (
     'Examples:\n'
@@ -31,6 +48,7 @@ _MAIN_EPILOG = (
     '  neuralftw coord --model my-enc --target my_pkg.MyEncoder '
     '--dataset air_temp --split both\n'
     '  neuralftw leaderboard results/coordbench_results.csv --split spatial\n'
+    '  neuralftw profile --models satclip mind --backends all --output results/profile.csv\n'
 )
 
 _MODELS_EPILOG = (
@@ -60,6 +78,17 @@ _LEADERBOARD_EPILOG = (
     'Examples:\n'
     '  neuralftw leaderboard results/coordbench_results.csv --method linear '
     '--split spatial\n'
+)
+
+_PROFILE_EPILOG = (
+    'Examples:\n'
+    '  # Profile all non-product presets across PyTorch FP32 (eager + compile) and ONNX\n'
+    '  neuralftw profile --models all --backends all --device cuda '
+    '--output results/profile_a100.csv --resume\n'
+    '\n'
+    '  # Profile specific models with a 0.25-degree global grid (~1.04M coords)\n'
+    '  neuralftw profile --models satclip mind nerf-earth --backends torch onnx-int8 '
+    '--grid-step-deg 0.25 --output results/profile.csv\n'
 )
 
 
@@ -243,6 +272,184 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Regression metric column to aggregate (default: 'r2').",
     )
 
+    profile_parser = subparsers.add_parser(
+        'profile',
+        help='Benchmark model throughput, FLOPs/MACs, and peak memory.',
+        epilog=_PROFILE_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    profile_parser.add_argument(
+        '--models',
+        '--model',
+        dest='models',
+        nargs='+',
+        default=['all'],
+        help=(
+            "Model preset name(s) or 'all' for all non-product presets "
+            "(default: 'all')."
+        ),
+    )
+    profile_parser.add_argument(
+        '--target',
+        default=None,
+        help=(
+            'Dotted Python path to a custom LocationEncoder class or factory '
+            '(e.g. my_pkg.MyEncoder).'
+        ),
+    )
+    profile_parser.add_argument(
+        '--model-kwarg',
+        dest='model_kwargs',
+        action='append',
+        default=None,
+        metavar='KEY=VALUE',
+        help=(
+            'Model constructor keyword override parsed as YAML '
+            '(repeatable, e.g. --model-kwarg dim=256).'
+        ),
+    )
+    profile_parser.add_argument(
+        '--backends',
+        '--backend',
+        dest='backends',
+        nargs='+',
+        default=['all'],
+        help=(
+            'Backends to benchmark: torch-eager, torch-compile, onnx-fp32, '
+            'onnx-fp16, onnx-int8, onnx-int4, or shorthands all/torch/onnx '
+            "(default: 'all')."
+        ),
+    )
+    profile_parser.add_argument(
+        '--device',
+        default='auto',
+        help="Execution device (auto, cpu, mps, cuda, cuda:<idx>; default: 'auto').",
+    )
+    profile_parser.add_argument(
+        '--batch-sizes',
+        nargs='+',
+        type=int,
+        default=[1, 8192, 65536],
+        help=(
+            'Batch sizes for pure forward() microbenchmarks (default: 1 8192 65536).'
+        ),
+    )
+    profile_parser.add_argument(
+        '--grid-step-deg',
+        type=float,
+        default=1.0,
+        help=(
+            'Angular grid spacing in degrees for end-to-end encode() '
+            '(default: 1.0 -> 64,800 coords; 0.25 -> 1.04M).'
+        ),
+    )
+    profile_parser.add_argument(
+        '--grid-batch-size',
+        type=int,
+        default=8192,
+        help='Chunk batch size for end-to-end grid encode() (default: 8192).',
+    )
+    profile_parser.add_argument(
+        '--land-only',
+        action='store_true',
+        help='Restrict the coordinate grid to land points using the 0.1-deg mask.',
+    )
+    profile_parser.add_argument(
+        '--skip-forward',
+        action='store_true',
+        help='Skip per-batch forward() microbenchmarks.',
+    )
+    profile_parser.add_argument(
+        '--skip-grid',
+        action='store_true',
+        help='Skip end-to-end coordinate grid encode() benchmark.',
+    )
+    profile_parser.add_argument(
+        '--warmup',
+        type=int,
+        default=5,
+        help='Warmup iterations per forward batch size (default: 5).',
+    )
+    profile_parser.add_argument(
+        '--iters',
+        type=int,
+        default=20,
+        help='Timed iterations per forward batch size (default: 20).',
+    )
+    profile_parser.add_argument(
+        '--grid-warmup',
+        type=int,
+        default=1,
+        help='Warmup iterations for coordinate grid encode() (default: 1).',
+    )
+    profile_parser.add_argument(
+        '--grid-iters',
+        type=int,
+        default=3,
+        help='Timed iterations for coordinate grid encode() (default: 3).',
+    )
+    profile_parser.add_argument(
+        '--matmul-precision',
+        default='highest',
+        choices=_PROFILE_MATMUL_PRECISIONS,
+        help=(
+            'PyTorch float32 matmul precision: highest (strict FP32), high (TF32), '
+            "or medium (default: 'highest')."
+        ),
+    )
+    profile_parser.add_argument(
+        '--compile-mode',
+        default='default',
+        choices=_PROFILE_COMPILE_MODES,
+        help=("torch.compile mode for torch-compile backend (default: 'default')."),
+    )
+    profile_parser.add_argument(
+        '--find-max-batch',
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            'Probe maximum single-batch size before OOM on CUDA devices '
+            '(default: --find-max-batch).'
+        ),
+    )
+    profile_parser.add_argument(
+        '--max-batch-cap',
+        type=int,
+        default=1 << 23,
+        help='Upper cap for CUDA max-batch-size probing (default: 8388608).',
+    )
+    profile_parser.add_argument(
+        '--isolate',
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            'Run each (model, backend) pair in a clean subprocess for accurate '
+            'peak VRAM/RSS isolation (default: --isolate).'
+        ),
+    )
+    profile_parser.add_argument(
+        '--output',
+        default=None,
+        help='Optional output CSV path for atomic profile result persistence.',
+    )
+    profile_parser.add_argument(
+        '--resume',
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help='Skip rows already recorded in --output CSV.',
+    )
+    profile_parser.add_argument(
+        '--seed',
+        type=int,
+        default=0,
+        help='Deterministic random seed for synthetic coordinates (default: 0).',
+    )
+    profile_parser.add_argument(
+        '--dry-run',
+        action='store_true',
+        help='Validate arguments and print resolved profile plan YAML without running.',
+    )
+
     return parser
 
 
@@ -409,6 +616,182 @@ def _cmd_leaderboard(args: argparse.Namespace) -> int:
     return 0
 
 
+def _resolve_profile_plan(args: argparse.Namespace) -> dict[str, Any]:
+    """Validate ``neuralftw profile`` arguments without importing torch or numpy."""
+    run_forward = not args.skip_forward
+    run_grid = not args.skip_grid
+    if not run_forward and not run_grid:
+        raise ConfigError('Cannot combine --skip-forward and --skip-grid.')
+    if run_forward and (not args.batch_sizes or any(b <= 0 for b in args.batch_sizes)):
+        raise ConfigError(
+            f'--batch-sizes must contain positive integers, got {args.batch_sizes!r}.'
+        )
+    if run_grid and (
+        not math.isfinite(args.grid_step_deg) or args.grid_step_deg <= 0.0
+    ):
+        raise ConfigError(
+            f'--grid-step-deg must be finite and positive, got {args.grid_step_deg!r}.'
+        )
+    if args.grid_batch_size <= 0:
+        raise ConfigError(
+            f'--grid-batch-size must be positive, got {args.grid_batch_size!r}.'
+        )
+    if args.warmup < 0 or args.iters <= 0:
+        raise ConfigError(
+            f'Expected --warmup >= 0 and --iters > 0, got '
+            f'warmup={args.warmup}, iters={args.iters}.'
+        )
+    if args.grid_warmup < 0 or args.grid_iters <= 0:
+        raise ConfigError(
+            f'Expected --grid-warmup >= 0 and --grid-iters > 0, got '
+            f'grid_warmup={args.grid_warmup}, grid_iters={args.grid_iters}.'
+        )
+    if args.max_batch_cap <= 0:
+        raise ConfigError(
+            f'--max-batch-cap must be positive, got {args.max_batch_cap!r}.'
+        )
+
+    model_kwargs = (
+        _parse_model_kwargs(args.model_kwargs) if args.model_kwargs is not None else {}
+    )
+
+    shorthands: dict[str, tuple[str, ...]] = {
+        'all': _PROFILE_BACKENDS,
+        'torch': _PROFILE_TORCH_BACKENDS,
+        'onnx': _PROFILE_ONNX_BACKENDS,
+    }
+    valid_backends = set(_PROFILE_BACKENDS)
+    backends: list[str] = []
+    seen_b: set[str] = set()
+    for raw_b in args.backends:
+        key = raw_b.strip().lower()
+        targets = shorthands.get(key)
+        if targets is not None:
+            for b in targets:
+                if b not in seen_b:
+                    seen_b.add(b)
+                    backends.append(b)
+        elif key in valid_backends:
+            if key not in seen_b:
+                seen_b.add(key)
+                backends.append(key)
+        else:
+            allowed = ', '.join((*_PROFILE_BACKENDS, 'all', 'torch', 'onnx'))
+            raise ConfigError(
+                f'Unsupported backend {raw_b!r}. Expected one of: {allowed}.'
+            )
+
+    if args.target is not None:
+        parts = args.target.split('.')
+        if len(parts) < 2 or any(not p.isidentifier() for p in parts):
+            raise ConfigError(
+                f'--target must be a dotted Python symbol, got {args.target!r}.'
+            )
+        if args.models == ['all']:
+            models = [args.target.rsplit('.', 1)[-1]]
+        elif len(args.models) == 1 and args.models[0].strip():
+            models = [args.models[0].strip()]
+        else:
+            raise ConfigError(
+                'When --target is provided, pass at most one --model display name.'
+            )
+    else:
+        models = []
+        seen_m: set[str] = set()
+        for raw_m in args.models:
+            name = raw_m.strip()
+            if name == 'all':
+                for preset_name in list_models():
+                    preset = get_model_preset(preset_name)
+                    if (
+                        not preset.target.startswith(_PRODUCT_TARGET_PREFIX)
+                        and preset_name not in seen_m
+                    ):
+                        seen_m.add(preset_name)
+                        models.append(preset_name)
+            else:
+                preset = get_model_preset(name)
+                if preset.target.startswith(_PRODUCT_TARGET_PREFIX):
+                    raise ConfigError(
+                        f'Preset {name!r} is a cloud Zarr streaming product and cannot '
+                        'be profiled locally.'
+                    )
+                if name not in seen_m:
+                    seen_m.add(name)
+                    models.append(name)
+
+    return {
+        'models': models,
+        'target': args.target,
+        'model_kwargs': model_kwargs,
+        'backends': backends,
+        'device': args.device,
+        'batch_sizes': list(args.batch_sizes),
+        'run_forward': run_forward,
+        'run_grid': run_grid,
+        'grid_step_deg': args.grid_step_deg,
+        'grid_batch_size': args.grid_batch_size,
+        'land_only': args.land_only,
+        'warmup': args.warmup,
+        'iters': args.iters,
+        'grid_warmup': args.grid_warmup,
+        'grid_iters': args.grid_iters,
+        'matmul_precision': args.matmul_precision,
+        'compile_mode': args.compile_mode,
+        'find_max_batch': args.find_max_batch,
+        'max_batch_cap': args.max_batch_cap,
+        'isolate': args.isolate,
+        'output': args.output,
+        'resume': args.resume,
+        'seed': args.seed,
+    }
+
+
+def _cmd_profile(args: argparse.Namespace) -> int:
+    """Handle ``neuralftw profile ...``."""
+    plan = _resolve_profile_plan(args)
+    if args.dry_run:
+        sys.stdout.write(yaml.safe_dump(plan, sort_keys=False))
+        return 0
+
+    from .analysis.profile import format_profile_table, profile_models
+
+    try:
+        results = profile_models(
+            plan['models'],
+            backends=plan['backends'],
+            device=plan['device'],
+            batch_sizes=plan['batch_sizes'],
+            run_forward=plan['run_forward'],
+            run_grid=plan['run_grid'],
+            grid_step_deg=plan['grid_step_deg'],
+            grid_batch_size=plan['grid_batch_size'],
+            land_only=plan['land_only'],
+            warmup=plan['warmup'],
+            iters=plan['iters'],
+            grid_warmup=plan['grid_warmup'],
+            grid_iters=plan['grid_iters'],
+            matmul_precision=plan['matmul_precision'],
+            compile_mode=plan['compile_mode'],
+            find_max_batch=plan['find_max_batch'],
+            max_batch_cap=plan['max_batch_cap'],
+            isolate=plan['isolate'],
+            output=plan['output'],
+            resume=plan['resume'],
+            seed=plan['seed'],
+            custom_target=plan['target'],
+            model_kwargs=plan['model_kwargs'] or None,
+        )
+    except ValueError as err:
+        raise ConfigError(str(err)) from err
+
+    if results:
+        sys.stdout.write(format_profile_table(results) + '\n')
+    if plan['output'] is not None:
+        sys.stdout.write(f'Wrote {len(results)} profile row(s) to {plan["output"]}\n')
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the NeuralFTW command-line interface.
 
@@ -441,6 +824,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_datasets(official_only=args.official)
         if args.command == 'coord':
             return _cmd_coord(args)
+        if args.command == 'profile':
+            return _cmd_profile(args)
         return _cmd_leaderboard(args)
     except ConfigError as err:
         sys.stderr.write(f'error: {err}\n')

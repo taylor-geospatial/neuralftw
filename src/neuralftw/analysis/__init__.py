@@ -1,7 +1,7 @@
 # Copyright (c) Taylor Geospatial. All rights reserved.
 # Licensed under the MIT License.
 
-"""Spatial statistics, implicit resolution, and intrinsic dimension analysis."""
+"""Spatial statistics, implicit resolution, intrinsic dimension, and profiling."""
 
 from .intrinsic_dim import (
     SUPPORTED_ESTIMATORS,
@@ -9,6 +9,29 @@ from .intrinsic_dim import (
     estimate_intrinsic_dimension,
     generate_equal_area_grid,
     participation_ratio,
+)
+from .profile import (
+    COMPILE_MODES,
+    DEFAULT_BATCH_SIZES,
+    DEFAULT_MAX_BATCH_CAP,
+    MATMUL_PRECISIONS,
+    ONNX_BACKENDS,
+    PROFILE_CSV_COLUMNS,
+    PROFILE_RESUME_KEY_COLS,
+    SUPPORTED_BACKENDS,
+    TORCH_BACKENDS,
+    ProfileResult,
+    append_profile_rows_atomic,
+    detect_hardware_name,
+    format_profile_table,
+    is_backend_supported,
+    is_streaming_product_preset,
+    measure_flops_per_coord,
+    probe_max_batch_size,
+    profile_models,
+    profile_single_backend,
+    resolve_backends,
+    resolve_profile_models,
 )
 from .variogram import (
     EARTH_RADIUS_KM,
@@ -21,16 +44,37 @@ from .variogram import (
 )
 
 __all__ = (
+    'COMPILE_MODES',
+    'DEFAULT_BATCH_SIZES',
+    'DEFAULT_MAX_BATCH_CAP',
     'EARTH_RADIUS_KM',
     'KM_PER_DEGREE',
+    'MATMUL_PRECISIONS',
+    'ONNX_BACKENDS',
+    'PROFILE_CSV_COLUMNS',
+    'PROFILE_RESUME_KEY_COLS',
+    'SUPPORTED_BACKENDS',
     'SUPPORTED_ESTIMATORS',
+    'TORCH_BACKENDS',
+    'ProfileResult',
     'analyze_implicit_resolution',
     'analyze_intrinsic_dimension',
+    'append_profile_rows_atomic',
+    'detect_hardware_name',
     'empirical_semivariogram',
     'estimate_intrinsic_dimension',
+    'format_profile_table',
     'generate_equal_area_grid',
     'geodesic_offset',
     'half_sill_distance',
+    'is_backend_supported',
+    'is_streaming_product_preset',
+    'measure_flops_per_coord',
     'participation_ratio',
+    'probe_max_batch_size',
+    'profile_models',
+    'profile_single_backend',
+    'resolve_backends',
+    'resolve_profile_models',
     'sample_sphere_points',
 )
