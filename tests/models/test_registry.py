@@ -469,7 +469,7 @@ class TestPackagedPresets:
             unregister_model('test-custom-dec')
 
     def test_lazy_top_level_exports(self) -> None:
-        assert neuralftw.__version__ == '0.2.2'
+        assert neuralftw.__version__ == '0.3.0'
         assert neuralftw.ConfigError is ConfigError
         assert neuralftw.LocationEncoder is LocationEncoder
         assert neuralftw.get_model is get_model
