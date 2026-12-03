@@ -404,6 +404,15 @@ def _build_parser() -> argparse.ArgumentParser:
         help=("torch.compile mode for torch-compile backend (default: 'default')."),
     )
     profile_parser.add_argument(
+        '--num-threads',
+        type=int,
+        default=None,
+        help=(
+            'Optional CPU intra-op thread limit applied to PyTorch and ONNX Runtime '
+            '(default: runtime default).'
+        ),
+    )
+    profile_parser.add_argument(
         '--find-max-batch',
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -650,6 +659,8 @@ def _resolve_profile_plan(args: argparse.Namespace) -> dict[str, Any]:
         raise ConfigError(
             f'--max-batch-cap must be positive, got {args.max_batch_cap!r}.'
         )
+    if args.num_threads is not None and args.num_threads <= 0:
+        raise ConfigError(f'--num-threads must be positive, got {args.num_threads!r}.')
 
     model_kwargs = (
         _parse_model_kwargs(args.model_kwargs) if args.model_kwargs is not None else {}
@@ -738,6 +749,7 @@ def _resolve_profile_plan(args: argparse.Namespace) -> dict[str, Any]:
         'grid_iters': args.grid_iters,
         'matmul_precision': args.matmul_precision,
         'compile_mode': args.compile_mode,
+        'num_threads': args.num_threads,
         'find_max_batch': args.find_max_batch,
         'max_batch_cap': args.max_batch_cap,
         'isolate': args.isolate,
@@ -773,6 +785,7 @@ def _cmd_profile(args: argparse.Namespace) -> int:
             grid_iters=plan['grid_iters'],
             matmul_precision=plan['matmul_precision'],
             compile_mode=plan['compile_mode'],
+            num_threads=plan['num_threads'],
             find_max_batch=plan['find_max_batch'],
             max_batch_cap=plan['max_batch_cap'],
             isolate=plan['isolate'],

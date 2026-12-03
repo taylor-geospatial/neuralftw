@@ -198,6 +198,7 @@ class ONNXLocationEncoder(LocationEncoder):
         accepts_month: bool = False,
         default_months: Sequence[int] = (3, 6, 9, 12),
         providers: Sequence[str] | None = None,
+        num_threads: int | None = None,
         device: str | torch.device = 'cpu',
         batch_size: int = 8192,
         name: str = 'onnx',
@@ -222,6 +223,8 @@ class ONNXLocationEncoder(LocationEncoder):
                 True and *month* is omitted.
             providers: Optional explicit ONNX Runtime execution providers. When
                 omitted, selects CUDA+CPU for CUDA devices and CPU otherwise.
+            num_threads: Optional intra-op CPU thread limit for ONNX Runtime
+                ``SessionOptions`` (with ``inter_op_num_threads=1``).
             device: Target device for provider selection and :meth:`forward`
                 tensor outputs.
             batch_size: Maximum number of coordinates encoded per batch.
@@ -230,8 +233,8 @@ class ONNXLocationEncoder(LocationEncoder):
         Raises:
             DependencyNotFoundError: If ``onnxruntime`` is not installed.
             ValueError: If neither *model_path* nor both *repo_id* and *filename*
-                are provided, if *slice_dim* is not positive, or if
-                *default_months* is empty when *accepts_month* is True.
+                are provided, if *slice_dim* or *num_threads* is not positive, or
+                if *default_months* is empty when *accepts_month* is True.
         """
         super().__init__(device=device, batch_size=batch_size)
         ort = lazy_import('onnxruntime')
@@ -242,6 +245,14 @@ class ONNXLocationEncoder(LocationEncoder):
             or slice_dim <= 0
         ):
             raise ValueError(f'slice_dim must be a positive int, got {slice_dim!r}.')
+        if num_threads is not None and (
+            isinstance(num_threads, bool)
+            or not isinstance(num_threads, int)
+            or num_threads <= 0
+        ):
+            raise ValueError(
+                f'num_threads must be a positive int, got {num_threads!r}.'
+            )
         resolved_months = tuple(int(m) for m in default_months)
         if accepts_month and len(resolved_months) == 0:
             raise ValueError(
@@ -267,11 +278,21 @@ class ONNXLocationEncoder(LocationEncoder):
         else:
             resolved_providers = ['CPUExecutionProvider']
 
-        self.session: Any = ort.InferenceSession(
-            resolved_path, providers=resolved_providers
-        )
+        self.session: Any
+        if num_threads is not None:
+            sess_options = ort.SessionOptions()
+            sess_options.intra_op_num_threads = num_threads
+            sess_options.inter_op_num_threads = 1
+            self.session = ort.InferenceSession(
+                resolved_path, sess_options=sess_options, providers=resolved_providers
+            )
+        else:
+            self.session = ort.InferenceSession(
+                resolved_path, providers=resolved_providers
+            )
         self.model_path = resolved_path
         self.providers = tuple(resolved_providers)
+        self.num_threads = num_threads
         self.slice_dim = slice_dim
         self.accepts_year = accepts_year
         self.default_year = default_year
@@ -408,6 +429,7 @@ def onnx_encoder(
     accepts_month: bool | None = None,
     default_months: Sequence[int] | None = None,
     providers: Sequence[str] | None = None,
+    num_threads: int | None = None,
     device: str | torch.device = 'cpu',
     batch_size: int = 8192,
 ) -> ONNXLocationEncoder:
@@ -432,6 +454,7 @@ def onnx_encoder(
         default_months: Optional override for default months concatenated when
             *month* is omitted.
         providers: Optional explicit ONNX Runtime execution providers.
+        num_threads: Optional intra-op CPU thread limit for ONNX Runtime.
         device: Target device for provider selection and tensor outputs.
         batch_size: Maximum number of coordinates encoded per batch.
 
@@ -493,6 +516,7 @@ def onnx_encoder(
             accepts_month=resolved_accepts_month,
             default_months=resolved_months,
             providers=providers,
+            num_threads=num_threads,
             device=device,
             batch_size=batch_size,
             name=preset_or_path,
@@ -506,6 +530,7 @@ def onnx_encoder(
         accepts_month=False if accepts_month is None else accepts_month,
         default_months=(3, 6, 9, 12) if default_months is None else default_months,
         providers=providers,
+        num_threads=num_threads,
         device=device,
         batch_size=batch_size,
     )
