@@ -87,6 +87,7 @@ PROFILE_CSV_COLUMNS: tuple[str, ...] = (
     'hardware',
     'matmul_precision',
     'compile_mode',
+    'num_threads',
     'embed_dim',
     'params',
     'params_m',
@@ -132,6 +133,7 @@ PROFILE_RESUME_KEY_COLS: tuple[str, ...] = (
     'hardware',
     'matmul_precision',
     'compile_mode',
+    'num_threads',
 )
 
 
@@ -151,6 +153,7 @@ class _CommonMeta(TypedDict):
     hardware: str
     matmul_precision: str
     compile_mode: str
+    num_threads: int | None
     embed_dim: int | None
     params: int | None
     params_m: float | None
@@ -188,6 +191,7 @@ class ProfileResult:
     hardware: str
     matmul_precision: str = ''
     compile_mode: str = ''
+    num_threads: int | None = None
     embed_dim: int | None = None
     params: int | None = None
     params_m: float | None = None
@@ -240,6 +244,7 @@ class ProfileResult:
             hardware=str(row.get('hardware', '')),
             matmul_precision=str(row.get('matmul_precision', '')),
             compile_mode=str(row.get('compile_mode', '')),
+            num_threads=_opt_int(row.get('num_threads')),
             embed_dim=_opt_int(row.get('embed_dim')),
             params=_opt_int(row.get('params')),
             params_m=_opt_float(row.get('params_m')),
@@ -412,12 +417,32 @@ def is_backend_supported(
     return False
 
 
+def _darwin_cpu_brand() -> str | None:
+    """Return macOS CPU brand string via ``sysctl``, or ``None`` if unavailable."""
+    try:
+        proc = subprocess.run(
+            ['sysctl', '-n', 'machdep.cpu.brand_string'],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    brand = proc.stdout.strip()
+    return brand if proc.returncode == 0 and brand else None
+
+
 def detect_hardware_name(device: torch.device) -> str:
     """Return a concise human-readable hardware name for *device*."""
     if device.type == 'cuda':
         return str(torch.cuda.get_device_name(device))
     if device.type == 'mps':
-        return f'Apple MPS ({platform.machine()})'
+        brand = _darwin_cpu_brand() if sys.platform == 'darwin' else None
+        return f'{brand} (MPS)' if brand else f'Apple MPS ({platform.machine()})'
+    if sys.platform == 'darwin':
+        brand = _darwin_cpu_brand()
+        if brand:
+            return brand
     if sys.platform.startswith('linux') and os.path.isfile(_CPUINFO_PATH):
         try:
             with open(_CPUINFO_PATH, encoding='utf-8') as f:
@@ -815,6 +840,7 @@ def _load_encoder_for_profile(
     *,
     device: torch.device,
     grid_batch_size: int,
+    num_threads: int | None = None,
     custom_target: str | None = None,
     model_kwargs: Mapping[str, Any] | None = None,
 ) -> tuple[LocationEncoder, str]:
@@ -832,6 +858,8 @@ def _load_encoder_for_profile(
     onnx_kwargs.update(
         {'precision': precision, 'device': device, 'batch_size': grid_batch_size}
     )
+    if num_threads is not None:
+        onnx_kwargs['num_threads'] = num_threads
     encoder = get_model(model_name, backend='onnx', **onnx_kwargs)
     assert isinstance(encoder, ONNXLocationEncoder)
     return encoder, f'onnx:{os.path.basename(encoder.model_path)}'
@@ -996,6 +1024,12 @@ def probe_max_batch_size(
     return lo, False
 
 
+def _restore_num_threads(prev_threads: int | None) -> None:
+    """Restore previous PyTorch CPU thread count when it was overridden."""
+    if prev_threads is not None:
+        torch.set_num_threads(prev_threads)
+
+
 def profile_single_backend(
     model_name: str,
     backend: str,
@@ -1013,6 +1047,7 @@ def profile_single_backend(
     grid_iters: int = 3,
     matmul_precision: str = 'highest',
     compile_mode: str = 'default',
+    num_threads: int | None = None,
     find_max_batch: bool = True,
     max_batch_cap: int = DEFAULT_MAX_BATCH_CAP,
     seed: int = 0,
@@ -1039,6 +1074,8 @@ def profile_single_backend(
             or ``'medium'``).
         compile_mode: ``torch.compile`` optimization mode when
             ``backend='torch-compile'``.
+        num_threads: Optional CPU intra-op thread limit applied to both PyTorch
+            and ONNX Runtime sessions.
         find_max_batch: Whether to probe the maximum single-batch size before OOM
             on CUDA devices.
         max_batch_cap: Upper cap for GPU max-batch-size probing.
@@ -1056,6 +1093,11 @@ def profile_single_backend(
     eff_matmul = matmul_precision if is_torch else ''
     eff_compile = compile_mode if is_compiled else ''
     torch_ver = str(torch.__version__)
+
+    prev_threads: int | None = None
+    if num_threads is not None:
+        prev_threads = torch.get_num_threads()
+        torch.set_num_threads(num_threads)
 
     if is_torch:
         torch.set_float32_matmul_precision(matmul_precision)
@@ -1075,12 +1117,14 @@ def profile_single_backend(
             backend,
             device=resolved_device,
             grid_batch_size=grid_batch_size,
+            num_threads=num_threads,
             custom_target=custom_target,
             model_kwargs=model_kwargs,
         )
     except Exception as err:  # noqa: BLE001
         # Record load failures per model so multi-model sweeps continue.
         status, err_msg = _classify_error(err)
+        _restore_num_threads(prev_threads)
         return [
             ProfileResult(
                 model_name=model_name,
@@ -1093,6 +1137,7 @@ def profile_single_backend(
                 hardware=hardware,
                 matmul_precision=eff_matmul,
                 compile_mode=eff_compile,
+                num_threads=num_threads,
                 peak_rss_mib=_peak_rss_mib(),
                 torch_version=torch_ver,
                 status=status,
@@ -1141,6 +1186,7 @@ def profile_single_backend(
             status, err_msg = _classify_error(err)
             del encoder
             _cleanup_device(resolved_device)
+            _restore_num_threads(prev_threads)
             return [
                 ProfileResult(
                     model_name=model_name,
@@ -1153,6 +1199,7 @@ def profile_single_backend(
                     hardware=hardware,
                     matmul_precision=eff_matmul,
                     compile_mode=eff_compile,
+                    num_threads=num_threads,
                     embed_dim=embed_dim,
                     params=params,
                     params_m=params_m,
@@ -1176,6 +1223,7 @@ def profile_single_backend(
         'hardware': hardware,
         'matmul_precision': eff_matmul,
         'compile_mode': eff_compile,
+        'num_threads': num_threads,
         'embed_dim': embed_dim,
         'params': params,
         'params_m': params_m,
@@ -1350,6 +1398,7 @@ def profile_single_backend(
         if callable(reset_fn):
             reset_fn()
     _cleanup_device(resolved_device)
+    _restore_num_threads(prev_threads)
     return results
 
 
@@ -1360,6 +1409,16 @@ def _profile_single_backend_isolated(spec: Mapping[str, Any]) -> list[ProfileRes
         out_path = os.path.join(tmpdir, 'out.json')
         with open(spec_path, 'w', encoding='utf-8') as f:
             json.dump(dict(spec), f)
+
+        worker_env: dict[str, str] | None = None
+        raw_threads = spec.get('num_threads')
+        if raw_threads is not None:
+            t_str = str(raw_threads)
+            worker_env = dict(os.environ)
+            worker_env['OMP_NUM_THREADS'] = t_str
+            worker_env['MKL_NUM_THREADS'] = t_str
+            worker_env['OPENBLAS_NUM_THREADS'] = t_str
+            worker_env['VECLIB_MAXIMUM_THREADS'] = t_str
 
         proc = subprocess.run(
             [
@@ -1376,6 +1435,7 @@ def _profile_single_backend_isolated(spec: Mapping[str, Any]) -> list[ProfileRes
             ],
             capture_output=True,
             text=True,
+            env=worker_env,
             check=False,
         )
         if proc.returncode == 0 and os.path.isfile(out_path):
@@ -1406,6 +1466,7 @@ def _profile_single_backend_isolated(spec: Mapping[str, Any]) -> list[ProfileRes
                     if spec['backend'] == 'torch-compile'
                     else ''
                 ),
+                num_threads=_opt_int(spec.get('num_threads')),
                 torch_version=str(torch.__version__),
                 status='oom' if is_oom else 'error',
                 error=err_msg,
@@ -1492,6 +1553,7 @@ def _expected_keys_for_pair(
     hardware: str,
     matmul_precision: str,
     compile_mode: str,
+    num_threads: int | None = None,
     batch_sizes: Sequence[int],
     run_forward: bool,
     run_grid: bool,
@@ -1501,6 +1563,7 @@ def _expected_keys_for_pair(
     """Build the expected resume keys for one ``(model_name, backend)`` job."""
     eff_matmul = matmul_precision if backend in TORCH_BACKENDS else ''
     eff_compile = compile_mode if backend == 'torch-compile' else ''
+    eff_threads = '' if num_threads is None else str(num_threads)
     keys: list[tuple[str, ...]] = []
     if run_forward:
         for bsz in batch_sizes:
@@ -1515,6 +1578,7 @@ def _expected_keys_for_pair(
                     hardware,
                     eff_matmul,
                     eff_compile,
+                    eff_threads,
                 )
             )
     if run_grid:
@@ -1529,6 +1593,7 @@ def _expected_keys_for_pair(
                 hardware,
                 eff_matmul,
                 eff_compile,
+                eff_threads,
             )
         )
     return keys
@@ -1555,6 +1620,7 @@ def _validate_profile_args(
     grid_iters: int,
     matmul_precision: str,
     compile_mode: str,
+    num_threads: int | None = None,
     max_batch_cap: int = DEFAULT_MAX_BATCH_CAP,
 ) -> tuple[int, ...]:
     """Validate numeric and enum profiling arguments."""
@@ -1586,6 +1652,8 @@ def _validate_profile_args(
         raise ValueError(
             f'max_batch_cap must be a positive int, got {max_batch_cap!r}.'
         )
+    if num_threads is not None and (isinstance(num_threads, bool) or num_threads <= 0):
+        raise ValueError(f'num_threads must be a positive int, got {num_threads!r}.')
     if matmul_precision not in MATMUL_PRECISIONS:
         allowed = ', '.join(MATMUL_PRECISIONS)
         raise ValueError(
@@ -1616,6 +1684,7 @@ def profile_models(
     grid_iters: int = 3,
     matmul_precision: str = 'highest',
     compile_mode: str = 'default',
+    num_threads: int | None = None,
     find_max_batch: bool = True,
     max_batch_cap: int = DEFAULT_MAX_BATCH_CAP,
     isolate: bool = True,
@@ -1651,6 +1720,9 @@ def profile_models(
         matmul_precision: PyTorch float32 matmul precision (``'highest'`` for exact
             FP32, ``'high'`` for TF32 on Ampere/Blackwell, or ``'medium'``).
         compile_mode: ``torch.compile`` optimization mode.
+        num_threads: Optional CPU intra-op thread limit applied to both PyTorch
+            and ONNX Runtime (and exported via ``OMP_NUM_THREADS`` / BLAS env
+            vars to isolated subprocesses).
         find_max_batch: Whether to probe the maximum single-batch size before OOM
             on CUDA devices.
         max_batch_cap: Upper cap for GPU max-batch-size probing.
@@ -1682,6 +1754,7 @@ def profile_models(
         grid_iters=grid_iters,
         matmul_precision=matmul_precision,
         compile_mode=compile_mode,
+        num_threads=num_threads,
         max_batch_cap=max_batch_cap,
     )
     resolved_models = resolve_profile_models(models, custom_target=custom_target)
@@ -1719,6 +1792,7 @@ def profile_models(
             hardware=hardware,
             matmul_precision=matmul_precision,
             compile_mode=compile_mode,
+            num_threads=num_threads,
             batch_sizes=resolved_batches,
             run_forward=run_forward,
             run_grid=run_grid,
@@ -1748,6 +1822,7 @@ def profile_models(
                 'grid_iters': grid_iters,
                 'matmul_precision': matmul_precision,
                 'compile_mode': compile_mode,
+                'num_threads': num_threads,
                 'find_max_batch': find_max_batch,
                 'max_batch_cap': max_batch_cap,
                 'seed': seed,
@@ -1772,6 +1847,7 @@ def profile_models(
                 grid_iters=grid_iters,
                 matmul_precision=matmul_precision,
                 compile_mode=compile_mode,
+                num_threads=num_threads,
                 find_max_batch=find_max_batch,
                 max_batch_cap=max_batch_cap,
                 seed=seed,
@@ -1882,6 +1958,7 @@ def _worker_main(argv: Sequence[str] | None = None) -> int:
         grid_iters=spec['grid_iters'],
         matmul_precision=spec['matmul_precision'],
         compile_mode=spec['compile_mode'],
+        num_threads=spec.get('num_threads'),
         find_max_batch=spec.get('find_max_batch', True),
         max_batch_cap=spec.get('max_batch_cap', DEFAULT_MAX_BATCH_CAP),
         seed=spec['seed'],

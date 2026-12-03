@@ -107,6 +107,7 @@ neuralftw profile \
 - Unsupported `(model, backend)` pairs (e.g. ONNX precisions absent from the zoo) are skipped automatically.
 - FLOPs/MACs are measured via PyTorch `FlopCounterMode` (GEMM/Conv/SDPA operations only; trig, hash gathers, and spherical-harmonic recurrences report `0`).
 - On CUDA devices, `--find-max-batch` (enabled by default, capped by `--max-batch-cap`) probes the largest forward batch size before OOM alongside parameter count, GMACs, throughput, and peak VRAM.
+- On CPU, `--num-threads N` bounds intra-op threads consistently across PyTorch, BLAS/OpenMP worker subprocesses, and ONNX Runtime `SessionOptions` (max-batch-size probing is skipped on non-CUDA devices).
 - `--isolate` (enabled by default) runs each `(model, backend)` pair in a fresh subprocess so peak VRAM (`max_memory_allocated` / `mem_get_info`) and peak RSS stay uncontaminated across models.
 
 ## Python Runner

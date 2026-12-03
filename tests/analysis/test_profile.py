@@ -143,8 +143,11 @@ def _install_fake_ort(
 
     fake_ort: Any = ModuleType('onnxruntime')
     fake_ort.__version__ = '1.21.0'
-    fake_ort.InferenceSession = lambda path, providers=None: _FakeInferenceSession(
-        path, providers=providers, embed_dim=256
+    fake_ort.SessionOptions = lambda: SimpleNamespace(
+        intra_op_num_threads=0, inter_op_num_threads=0
+    )
+    fake_ort.InferenceSession = lambda path, sess_options=None, providers=None: (
+        _FakeInferenceSession(path, providers=providers, embed_dim=256)
     )
     monkeypatch.setitem(sys.modules, 'onnxruntime', fake_ort)
 
@@ -491,7 +494,7 @@ class TestFlopsAndMetrics:
 
         # Test hardware detection and mocked CUDA timing/VRAM accounting
         assert isinstance(detect_hardware_name(torch.device('cpu')), str)
-        assert 'Apple MPS' in detect_hardware_name(torch.device('mps'))
+        assert 'MPS' in detect_hardware_name(torch.device('mps'))
         monkeypatch.setattr(
             torch.cuda, 'get_device_name', lambda dev: 'NVIDIA RTX PRO 6000 Blackwell'
         )
@@ -870,7 +873,7 @@ class TestFlopsAndMetrics:
     def test_platform_helpers_worker_and_edge_branches(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        # Linux /proc/cpuinfo branches (found, missing model name, OSError) + RSS
+        # Linux /proc/cpuinfo branches (found, missing model name, OSError) + darwin + RSS
         cpuinfo = tmp_path / 'cpuinfo'
         cpuinfo.write_text(
             'vendor_id : GenuineIntel\nmodel name : Xeon E5\n', encoding='utf-8'
@@ -878,10 +881,34 @@ class TestFlopsAndMetrics:
         monkeypatch.setattr(sys, 'platform', 'linux')
         monkeypatch.setattr(prof_mod, '_CPUINFO_PATH', str(cpuinfo))
         assert detect_hardware_name(torch.device('cpu')) == 'Xeon E5'
+        assert detect_hardware_name(torch.device('mps')).startswith('Apple MPS (')
         assert prof_mod._peak_rss_mib() > 0.0
+
         monkeypatch.setattr(sys, 'platform', 'darwin')
-        assert isinstance(detect_hardware_name(torch.device('cpu')), str)
+        monkeypatch.setattr(
+            prof_mod.subprocess,
+            'run',
+            lambda *a, **kw: SimpleNamespace(returncode=0, stdout='Apple M5 Pro\n'),
+        )
+        assert detect_hardware_name(torch.device('cpu')) == 'Apple M5 Pro'
+        assert detect_hardware_name(torch.device('mps')) == 'Apple M5 Pro (MPS)'
         assert prof_mod._peak_rss_mib() > 0.0
+
+        monkeypatch.setattr(
+            prof_mod.subprocess,
+            'run',
+            lambda *a, **kw: SimpleNamespace(returncode=1, stdout=''),
+        )
+        assert isinstance(detect_hardware_name(torch.device('cpu')), str)
+        assert detect_hardware_name(torch.device('mps')).startswith('Apple MPS (')
+
+        monkeypatch.setattr(
+            prof_mod.subprocess,
+            'run',
+            lambda *a, **kw: (_ for _ in ()).throw(OSError('no sysctl')),
+        )
+        assert prof_mod._darwin_cpu_brand() is None
+
         monkeypatch.setattr(sys, 'platform', 'linux')
 
         cpuinfo.write_text(
@@ -1028,6 +1055,39 @@ class TestFlopsAndMetrics:
         assert len(grid_only) == 1
         assert grid_only[0].mode == 'grid'
 
+        # num_threads bounds PyTorch (restoring prior count), ONNX sessions, and worker env
+        _install_fake_ort(monkeypatch, tmp_path)
+        prev_threads = torch.get_num_threads()
+        thr_onnx_rows = profile_single_backend(
+            'satclip',
+            'onnx-fp32',
+            device='cpu',
+            batch_sizes=(4,),
+            run_grid=False,
+            warmup=0,
+            iters=1,
+            num_threads=2,
+        )
+        assert len(thr_onnx_rows) == 1
+        assert thr_onnx_rows[0].status == 'ok'
+        assert thr_onnx_rows[0].num_threads == 2
+        assert torch.get_num_threads() == prev_threads
+        monkeypatch.undo()
+
+        thr_iso_rows = profile_models(
+            ['sincos'],
+            backends=['torch-eager'],
+            device='cpu',
+            batch_sizes=(4,),
+            run_grid=False,
+            warmup=0,
+            iters=1,
+            num_threads=2,
+            isolate=True,
+        )
+        assert len(thr_iso_rows) == 1
+        assert thr_iso_rows[0].num_threads == 2
+
         # Direct in-process _worker_main test
         spec_file = tmp_path / 'spec.json'
         out_file = tmp_path / 'out.json'
@@ -1081,6 +1141,10 @@ class TestFlopsAndMetrics:
             profile_models(['sincos'], grid_iters=0, device='cpu')
         with pytest.raises(ValueError, match='max_batch_cap'):
             profile_models(['sincos'], max_batch_cap=0, device='cpu')
+        with pytest.raises(ValueError, match='num_threads'):
+            profile_models(['sincos'], num_threads=0, device='cpu')
+        with pytest.raises(ValueError, match='num_threads'):
+            profile_models(['sincos'], num_threads=True, device='cpu')
         with pytest.raises(ValueError, match='matmul_precision'):
             profile_models(['sincos'], matmul_precision='fp16', device='cpu')
         with pytest.raises(ValueError, match='compile_mode'):

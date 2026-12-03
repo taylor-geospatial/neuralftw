@@ -359,6 +359,8 @@ class TestCLIProfile:
                 'high',
                 '--compile-mode',
                 'reduce-overhead',
+                '--num-threads',
+                '4',
                 '--no-isolate',
                 '--dry-run',
             ]
@@ -373,6 +375,7 @@ class TestCLIProfile:
         assert plan['grid_step_deg'] == 0.5
         assert plan['matmul_precision'] == 'high'
         assert plan['compile_mode'] == 'reduce-overhead'
+        assert plan['num_threads'] == 4
         assert plan['isolate'] is False
 
         # Custom --target + --model-kwarg (with and without explicit --model)
@@ -457,6 +460,9 @@ class TestCLIProfile:
 
         assert main(['profile', '--max-batch-cap', '0', '--dry-run']) == 2
         assert '--max-batch-cap' in capsys.readouterr().err
+
+        assert main(['profile', '--num-threads', '0', '--dry-run']) == 2
+        assert '--num-threads' in capsys.readouterr().err
 
         assert main(['profile', '--target', 'notadottedname', '--dry-run']) == 2
         assert '--target' in capsys.readouterr().err

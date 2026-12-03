@@ -28,17 +28,25 @@ class _FakeNodeArg:
         self.shape = shape
 
 
+class _FakeSessionOptions:
+    def __init__(self) -> None:
+        self.intra_op_num_threads: int = 0
+        self.inter_op_num_threads: int = 0
+
+
 class _FakeInferenceSession:
     def __init__(
         self,
         model_path: str,
         *,
+        sess_options: _FakeSessionOptions | None = None,
         providers: list[str] | None = None,
         embed_dim: int = 8,
         accepts_year: bool = False,
         accepts_month: bool = False,
     ) -> None:
         self.model_path = model_path
+        self.sess_options = sess_options
         self.providers = list(providers) if providers is not None else []
         self.embed_dim = embed_dim
         self.accepts_year = accepts_year
@@ -82,10 +90,13 @@ def _install_fake_ort(
     sessions: list[_FakeInferenceSession] = []
 
     def _make_session(
-        path: str, providers: list[str] | None = None
+        path: str,
+        sess_options: _FakeSessionOptions | None = None,
+        providers: list[str] | None = None,
     ) -> _FakeInferenceSession:
         sess = _FakeInferenceSession(
             path,
+            sess_options=sess_options,
             providers=providers,
             embed_dim=embed_dim,
             accepts_year=accepts_year,
@@ -95,6 +106,7 @@ def _install_fake_ort(
         return sess
 
     fake_ort: Any = ModuleType('onnxruntime')
+    fake_ort.SessionOptions = _FakeSessionOptions
     fake_ort.InferenceSession = _make_session
     monkeypatch.setitem(sys.modules, 'onnxruntime', fake_ort)
     return sessions
@@ -143,6 +155,10 @@ def test_invalid_arguments_raise_value_error(monkeypatch: pytest.MonkeyPatch) ->
         ONNXLocationEncoder(model_path='fake.onnx', slice_dim=0)
     with pytest.raises(ValueError, match='slice_dim must be a positive int'):
         ONNXLocationEncoder(model_path='fake.onnx', slice_dim=True)
+    with pytest.raises(ValueError, match='num_threads must be a positive int'):
+        ONNXLocationEncoder(model_path='fake.onnx', num_threads=0)
+    with pytest.raises(ValueError, match='num_threads must be a positive int'):
+        ONNXLocationEncoder(model_path='fake.onnx', num_threads=True)
 
 
 def test_local_path_cpu_and_dynamic_batches(
@@ -201,10 +217,14 @@ def test_hf_download_cuda_and_explicit_providers(
     assert sessions[0].providers == ['CUDAExecutionProvider', 'CPUExecutionProvider']
 
     enc_explicit = ONNXLocationEncoder(
-        model_path=downloaded, providers=['CoreMLExecutionProvider']
+        model_path=downloaded, providers=['CoreMLExecutionProvider'], num_threads=4
     )
     assert enc_explicit.providers == ('CoreMLExecutionProvider',)
+    assert enc_explicit.num_threads == 4
     assert sessions[1].providers == ['CoreMLExecutionProvider']
+    assert sessions[1].sess_options is not None
+    assert sessions[1].sess_options.intra_op_num_threads == 4
+    assert sessions[1].sess_options.inter_op_num_threads == 1
 
 
 def test_accepts_year_default_and_explicit(
