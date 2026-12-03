@@ -91,6 +91,24 @@ class _DiscreteParamEncoder(LocationEncoder):
         return self.bias.unsqueeze(0).expand(idx.shape[0], -1) + 0.0
 
 
+class _TokenizedParamEncoder(LocationEncoder):
+    name = 'tokenized-param'
+    embed_dim = 4
+
+    def __init__(self) -> None:
+        super().__init__(device='cpu', batch_size=256)
+        self.table = nn.Embedding(32, 4)
+        self.proj = nn.Linear(4, 4)
+
+    def forward(
+        self, coords: Tensor, year: Tensor | None = None, month: Tensor | None = None
+    ) -> Tensor:
+        # Output requires grad through table/proj weights, while coords is
+        # disconnected via discrete rounding and integer token lookup.
+        idx = torch.remainder(coords.round().long().sum(dim=-1), 32)
+        return self.proj(self.table(idx))
+
+
 class _LandAdaptiveEncoder(LocationEncoder):
     name = 'land-adaptive'
     embed_dim = 3
@@ -166,9 +184,19 @@ class TestTangentJacobians:
         lat = np.array([15.0, -30.0, 50.0])
 
         discrete = _DiscreteParamEncoder()
-        j_zero = tangent_jacobian_autograd(discrete, lon, lat)
-        assert j_zero.shape == (3, 3, 2)
-        np.testing.assert_array_equal(j_zero, 0.0)
+        with pytest.raises(RuntimeError, match='not differentiable'):
+            tangent_jacobian_autograd(discrete, lon, lat)
+
+        tokenized = _TokenizedParamEncoder()
+        assert any(p.requires_grad for p in tokenized.parameters())
+        with pytest.raises(RuntimeError, match='not differentiable'):
+            tangent_jacobian_autograd(tokenized, lon, lat)
+        with pytest.raises(RuntimeError, match='not differentiable'):
+            ad_fd_jacobian_discrepancy(tokenized, lon, lat, eps_km_list=(10.0,))
+        with pytest.raises(RuntimeError, match='not differentiable'):
+            analyze_geometry(
+                tokenized, n_points=8, include_autograd=True, land_mask=False
+            )
 
         non_diff = _NonDiffEncoder()
         with pytest.raises(RuntimeError, match='not differentiable'):

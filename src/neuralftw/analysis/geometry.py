@@ -247,17 +247,17 @@ def tangent_jacobian_autograd(
                 allow_unused=True,
             )
             if vjp is None:
-                j_lon_np = np.zeros(out.shape, dtype=np.float64)
-                j_lat_np = np.zeros(out.shape, dtype=np.float64)
-            else:
-                (j_lon,) = torch.autograd.grad(
-                    vjp[:, 0].sum(), (dummy,), retain_graph=True
+                raise RuntimeError(
+                    'Encoder forward pass is not differentiable with respect to '
+                    'coordinates; use tangent_jacobian_fd for discrete, black-box, '
+                    'or non-differentiable encoders.'
                 )
-                (j_lat,) = torch.autograd.grad(
-                    vjp[:, 1].sum(), (dummy,), retain_graph=False
-                )
-                j_lon_np = j_lon.detach().cpu().numpy().astype(np.float64, copy=False)
-                j_lat_np = j_lat.detach().cpu().numpy().astype(np.float64, copy=False)
+            (j_lon,) = torch.autograd.grad(vjp[:, 0].sum(), (dummy,), retain_graph=True)
+            (j_lat,) = torch.autograd.grad(
+                vjp[:, 1].sum(), (dummy,), retain_graph=False
+            )
+            j_lon_np = j_lon.detach().cpu().numpy().astype(np.float64, copy=False)
+            j_lat_np = j_lat.detach().cpu().numpy().astype(np.float64, copy=False)
 
         d_east = j_lon_np * east_scale[start:stop, None]
         d_north = j_lat_np * north_scale

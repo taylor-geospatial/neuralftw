@@ -490,52 +490,115 @@ for row in drift_rows:
 
 ---
 
-## Lightweight MPS Sanity Check
+## Full-Zoo Evaluation (41 Models, 31 ONNX Presets)
 
-We ran all seven metric families on Apple Silicon (`device='mps'`) across nine lightweight encoders spanning every major architectural category: analytic baselines (`xyz`, `sincos`, `sh40`, `nerf`), spherical-harmonic SIREN (`satclip-vit16-l10`), sin/cos and multi-scale RFF ReLU MLPs (`sinr`, `csp-inat`, `geoclip`), and a hybrid spherical hash-grid INR (`nerf-earth-hashgrid-depth4`), plus ONNX quantization drift and rate-resolution efficiency (`device='cpu'`, `num_threads=4`, `n_points=512`, `k=10`).
-All nine PyTorch encoders executed cleanly on MPS including double-backward `tangent_jacobian_autograd` (`include_autograd=True`).
+We evaluated all seven metric families across every non-product standalone encoder in the zoo (`resolve_profile_models('all')`, 41 PyTorch models) on Apple Silicon (`device='mps'`), and ran ONNX quantization drift and rate-resolution analysis across all 31 ONNX presets (`114` model-precision rows) on CPU (`device='cpu'`, `num_threads=4`, `n_points=512`, `k=10`).
 
-- **Protocol:** `analyze_geometry(enc, n_points=256, eps_km=10.0, roughness_radius_km=10.0, include_autograd=True, land_mask=True, seed=0)`, `analyze_spectral_and_locality(enc, lmax=48, n_points=1024, k=10, local_km=500.0, far_km=2000.0, seed=0)`, and `geodesic_spline_density(enc, n_transects=8, steps_per_transect=256, arc_km=2000.0, seed=0)`. Full raw columns are saved in [`results/inr_metrics_mps_sample.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/inr_metrics_mps_sample.csv) and [`results/inr_quantization_drift_sample.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/inr_quantization_drift_sample.csv).
+- **Protocol:** `analyze_geometry(enc, n_points=256, eps_km=10.0, roughness_radius_km=10.0, include_autograd=True, land_mask=True, seed=0)`, `analyze_spectral_and_locality(enc, lmax=48, n_points=1024, k=10, local_km=500.0, far_km=2000.0, seed=0)`, and `geodesic_spline_density(enc, n_transects=8, steps_per_transect=256, arc_km=2000.0, seed=0)`.
+- **Temporal convention:** `month=6` for `climplicit` (256-d monthly output) and `year=2020` for `mind`, `mind-3072`, `mind-head`, and `terranova-st`, matching [`results/implicit_resolution.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/implicit_resolution.csv) and [`results/intrinsic_dim.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/intrinsic_dim.csv).
+- **MPS & autograd coverage:** All 41 PyTorch encoders ran natively on MPS with zero CPU fallbacks. Double-backward `tangent_jacobian_autograd` succeeded on 40 of 41 encoders (`autograd_ok=True`); `terramind-base` is non-differentiable (`autograd_ok=False`) because its $0.25^\circ$ discrete coordinate tokenizer disconnects `(lon, lat)` from the ViT backbone.
+- **Raw CSVs:** Full 60-column per-model outputs are stored in [`results/inr_metrics.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/inr_metrics.csv) and all 114 quantization and rate-resolution rows in [`results/inr_quantization_drift.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/inr_quantization_drift.csv).
 
-### Geometry, Spectral, Locality, and Spline Metrics (`device='mps'`)
+### Geometry, Spectral, Locality, and Spline Metrics (41 Models, `device='mps'`)
 
 | Model | Architecture | Local Lipschitz (med / km) | Anisotropy (med) | SAI (land/ocean) | Seam Jump | Polar Mag | AD-FD | $\ell_{95}$ | $\alpha$-ReQ | RankMe | Unif. | Far-Field $p_{99}$ | ReLU Trans / 1k km | Turning Pts / 1k km |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `xyz` | Analytic 3D unit vector | 0.00016 | 1.00 | 1.00 | 1.00 | 1.00 | 0.0008 | 1 | 0.05 | 3.00 | -2.08 | 0.927 | — | 0.1 |
-| `sincos` | Analytic planar sin/cos | 0.00019 | 1.19 | 0.93 | 1.00 | 5.44 | 0.0007 | 3 | 1.39 | 3.31 | -1.68 | 0.958 | — | 0.1 |
-| `sh40` | Analytic SH ($L=40$) | 0.04106 | 1.10 | 0.99 | 1.00 | 1.28 | 0.0015 | 39 | 1.20 | 622.35 | -3.96 | 0.127 | — | 1.3 |
-| `nerf` | Analytic NeRF PE | 0.35909 | 1.25 | 1.01 | 0.74 | 1.03 | 0.7478 | 47 | 0.38 | 90.13 | -3.91 | 0.249 | — | 28.8 |
-| `satclip-vit16-l10` | SH ($L=10$) + SIREN | 0.02718 | 1.60 | 1.55 | 0.89 | 1.01 | 0.0022 | 15 | 2.43 | 23.04 | -2.06 | 0.827 | — | 0.7 |
-| `sinr` | Sin/Cos + Residual ReLU | 0.01164 | 2.73 | 0.78 | 0.73 | 2.89 | 0.0176 | 7 | 2.20 | 5.12 | -2.05 | 0.906 | 79.9 | 0.9 |
+| `climplicit` | Planar lon/lat + H-SIREN | 0.07634 | 1.99 | 1.02 | 33.58 | 2.62 | 0.0064 | 43 | 2.20 | 21.40 | -2.79 | 0.741 | — | 9.5 |
+| `csp-fmow` | Multiscale sin/cos + GELU | 0.00046 | 2.17 | 1.10 | 1220.59 | 2.84 | 0.0430 | 7 | 6.00 | 4.50 | -0.01 | 1.000 | — | 0.5 |
 | `csp-inat` | Multiscale sin/cos + ReLU | 0.00390 | 4.38 | 0.85 | 801.40 | 2.14 | 0.0287 | 5 | 5.30 | 1.53 | -0.02 | 1.000 | 8.0 | 0.4 |
+| `gair` | Multi-scale RFF + ReLU | 0.04040 | 1.27 | 1.00 | 1.69 | 0.93 | 0.4113 | 42 | 2.04 | 20.60 | -3.13 | 0.562 | 127.5 | 71.3 |
+| `galileo-tiny` | 3D XYZ + ViT (EO FM) | 0.00138 | 2.43 | 1.74 | 0.73 | 0.36 | 0.0054 | 14 | 2.80 | 13.65 | -0.34 | 0.985 | — | 0.5 |
+| `galileo-tiny-dec` | 3D XYZ + ViT Decoder (EO FM) | 0.00146 | 2.99 | 1.79 | 0.69 | 0.53 | 0.0157 | 16 | 4.58 | 11.08 | -0.12 | 0.996 | — | 0.6 |
 | `geoclip` | Multi-scale RFF + ReLU | 0.01233 | 1.19 | 1.00 | 2.15 | 1.04 | 0.4645 | 46 | 1.27 | 179.61 | -3.20 | 0.434 | 127.5 | 75.8 |
+| `geoclosp` | SH ($L=10$) + SIREN | 0.00059 | 2.09 | 1.73 | 0.69 | 1.85 | 0.0026 | 16 | 3.88 | 7.34 | -1.09 | 0.957 | — | 0.6 |
+| `gtloc` | Multi-scale RFF + ReLU | 0.01650 | 1.18 | 0.99 | 2.92 | 1.07 | 0.4835 | 45 | 1.31 | 148.19 | -3.25 | 0.423 | 127.5 | 77.6 |
+| `hydroloc` | Equal-Earth + ReSIREN | 0.09982 | 1.61 | 0.95 | 69.22 | 1.52 | 0.0027 | 39 | 1.27 | 230.52 | -3.89 | 0.144 | — | 2.6 |
+| `le-sinr` | Sin/Cos + Residual ReLU | 0.01330 | 2.29 | 0.85 | 0.67 | 2.09 | 0.0198 | 12 | 3.42 | 10.01 | -1.59 | 0.895 | 88.3 | 4.6 |
+| `mind` | Equal-Earth + ReSIREN | 0.17124 | 1.69 | 1.33 | 28.54 | 2.34 | 0.0165 | 37 | 0.92 | 41.30 | -3.69 | 0.376 | — | 13.2 |
+| `mind-3072` | Equal-Earth + ReSIREN | 1.80368 | 1.61 | 1.31 | 18.55 | 2.15 | 0.0252 | 45 | 0.93 | 607.00 | -3.98 | 0.053 | — | 16.1 |
+| `mind-head` | Equal-Earth + ReSIREN | 0.24126 | 1.79 | 1.62 | 20.29 | 2.18 | 0.0219 | 41 | 1.51 | 24.71 | -3.44 | 0.671 | — | 16.5 |
+| `nerf` | Analytic NeRF PE | 0.35909 | 1.25 | 1.01 | 0.74 | 1.03 | 0.7478 | 47 | 0.38 | 90.13 | -3.91 | 0.249 | — | 28.8 |
+| `nerf-earth` | Spherical Hash Grid + SIREN | 0.00226 | 2.01 | 10.72 | 1.08 | 1.02 | 0.5734 | 39 | 4.35 | 11.89 | -0.73 | 0.993 | — | 63.0 |
 | `nerf-earth-hashgrid-depth4` | Spherical Hash Grid + SIREN | 0.00094 | 1.90 | 2.49 | 0.63 | 0.77 | 0.0929 | 7 | 3.54 | 17.01 | -2.44 | 0.859 | — | 23.1 |
+| `nerf-earth-smooth-global` | Spherical Hash Grid + SIREN | 0.00161 | 1.68 | 1.46 | 0.75 | 0.83 | 0.1093 | 5 | 3.17 | 12.06 | -2.10 | 0.895 | — | 24.4 |
+| `osmgraphclip` | SH ($L=40$) + SIREN | 0.21185 | 1.38 | 0.92 | 0.99 | 1.05 | 0.0031 | 44 | 2.75 | 19.54 | -3.13 | 0.611 | — | 4.6 |
+| `osmgraphclip-a-l10` | SH ($L=10$) + SIREN | 0.04459 | 1.39 | 1.36 | 0.76 | 0.99 | 0.0020 | 15 | 2.69 | 16.31 | -2.54 | 0.754 | — | 0.7 |
+| `osmgraphclip-a-l40` | SH ($L=40$) + SIREN | 0.20470 | 1.44 | 1.05 | 0.86 | 1.15 | 0.0021 | 41 | 2.87 | 20.39 | -3.36 | 0.557 | — | 2.9 |
+| `osmgraphclip-ms-l10` | SH ($L=10$) + SIREN | 0.03444 | 1.43 | 1.22 | 0.94 | 0.89 | 0.0019 | 19 | 2.55 | 22.24 | -2.57 | 0.710 | — | 0.9 |
+| `rff3072` | Analytic multi-scale RFF | 0.56120 | 1.02 | 1.00 | 1.01 | 0.99 | 0.0281 | 45 | 1.02 | 514.16 | -3.87 | 0.154 | — | 2.3 |
+| `satclip` | SH ($L=40$) + SIREN | 0.13791 | 1.44 | 1.09 | 0.98 | 1.08 | 0.0018 | 39 | 2.59 | 30.16 | -3.20 | 0.613 | — | 2.4 |
+| `satclip-resnet18-l10` | SH ($L=10$) + SIREN | 0.02608 | 1.55 | 1.46 | 0.86 | 1.12 | 0.0022 | 15 | 2.37 | 27.59 | -2.12 | 0.799 | — | 0.7 |
+| `satclip-resnet18-l40` | SH ($L=40$) + SIREN | 0.11574 | 1.48 | 1.13 | 1.03 | 1.02 | 0.0018 | 39 | 2.47 | 33.36 | -3.15 | 0.621 | — | 2.2 |
+| `satclip-resnet50-l10` | SH ($L=10$) + SIREN | 0.02474 | 1.54 | 1.57 | 0.89 | 1.20 | 0.0022 | 15 | 2.43 | 33.67 | -2.31 | 0.758 | — | 0.6 |
+| `satclip-resnet50-l40` | SH ($L=40$) + SIREN | 0.12356 | 1.44 | 1.14 | 0.93 | 1.03 | 0.0017 | 39 | 2.62 | 35.82 | -3.27 | 0.586 | — | 2.1 |
+| `satclip-vit16-l10` | SH ($L=10$) + SIREN | 0.02718 | 1.60 | 1.55 | 0.89 | 1.01 | 0.0022 | 15 | 2.43 | 23.04 | -2.06 | 0.827 | — | 0.7 |
+| `sh40` | Analytic SH ($L=40$) | 0.04106 | 1.10 | 0.99 | 1.00 | 1.28 | 0.0015 | 39 | 1.20 | 622.35 | -3.96 | 0.127 | — | 1.3 |
+| `sincos` | Analytic planar sin/cos | 0.00019 | 1.19 | 0.93 | 1.00 | 5.44 | 0.0007 | 3 | 1.39 | 3.31 | -1.68 | 0.958 | — | 0.1 |
+| `sinr` | Sin/Cos + Residual ReLU | 0.01164 | 2.73 | 0.78 | 0.73 | 2.89 | 0.0176 | 7 | 2.20 | 5.12 | -2.05 | 0.906 | 79.9 | 0.9 |
+| `sled` | Multi-scale RFF + ReLU | 0.03348 | 2.13 | 1.30 | 38.97 | 2.80 | 0.0431 | 41 | 2.81 | 36.01 | -2.07 | 0.795 | 127.5 | 8.9 |
+| `sled-s2` | Multi-scale RFF + ReLU | 0.03784 | 2.05 | 1.29 | 25.43 | 3.06 | 0.0485 | 40 | 2.64 | 41.44 | -2.36 | 0.759 | 127.5 | 9.6 |
+| `spherical-harmonics` | Analytic SH ($L=3$) | 0.00034 | 1.00 | 1.00 | 1.00 | 1.00 | 0.0009 | 3 | 0.14 | 14.90 | -2.94 | 0.746 | — | 0.2 |
+| `taxabind` | Multi-scale RFF + ReLU | 0.00833 | 1.24 | 1.00 | 2.39 | 1.07 | 0.4856 | 41 | 1.59 | 17.60 | -1.74 | 0.902 | 127.5 | 77.6 |
+| `terramind-base` | 0.25-deg Tokenized ViT (EO FM) | 0.01489 | 3.69 | 0.98 | 3.38e10 | 0.86 | — | 42 | 3.52 | 3.07 | -0.00 | 1.000 | — | 35.2 |
+| `terranova` | WIRE-UNet + Hash Grid | 0.08142 | 1.81 | 3.84 | 0.47 | 2.04 | 0.1588 | 41 | 6.68 | 44.01 | -3.76 | 0.380 | — | 28.1 |
+| `terranova-st` | WIRE-UNet + Hash Grid + ST Cross-Attn | 0.07051 | 1.77 | 3.52 | 0.49 | 2.00 | 0.1539 | 40 | 9.54 | 41.92 | -3.56 | 0.429 | — | 27.6 |
+| `tte` | Spherical Voronoi + Register Attn | 0.00141 | 2.29 | 3.06 | 0.80 | 1.73 | 0.0229 | 33 | 3.50 | 52.61 | -2.75 | 0.706 | 114.8 | 4.1 |
+| `xyz` | Analytic 3D unit vector | 0.00016 | 1.00 | 1.00 | 1.00 | 1.00 | 0.0008 | 1 | 0.05 | 3.00 | -2.08 | 0.927 | — | 0.1 |
 
-### ONNX Quantization Drift & Rate-Resolution (`device='cpu'`, `num_threads=4`, `n_points=512`)
+### ONNX Quantization Drift & Rate-Resolution (31 Presets, 114 Rows, `device='cpu'`)
 
-Joining `analyze_quantization_drift` against the measured $\ell_{95}$ above and `half_sill_km` from [`results/implicit_resolution.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/implicit_resolution.csv) (`1267.6`, `1724.2`, and `1536.2 km` respectively):
+Across the 31 ONNX presets, 27 provide all four precisions (`fp32` reference plus `fp16`, `int8`, `int4`), `mind` and `mind-3072` start from `int8` reference (`int8`, `int4`), and `terranova` and `terranova-st` ship `fp32` only. Rate-resolution metrics join ONNX on-disk sizes with $\ell_{95}$ from [`results/inr_metrics.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/inr_metrics.csv) and `half_sill_km` from [`results/implicit_resolution.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/implicit_resolution.csv).
 
-| Model | Precision | Disk (MiB) | Compression | Cosine Mean | Cosine $p_{05}$ | Rel. $L_2$ Err | Linear CKA | kNN@10 | Bits / SH DoF | Bits / Cell |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `satclip-vit16-l10` | `fp32` | 2.04 | 1.00× | 1.000000 | 1.000000 | 0.000000 | 1.000000 | 1.000 | 66,793 | 169,216 |
-| `satclip-vit16-l10` | `fp16` | 1.23 | 1.66× | 1.000000 | 1.000000 | 0.000281 | 1.000000 | 1.000 | 40,295 | 102,084 |
-| `satclip-vit16-l10` | `int8` | 0.87 | 2.34× | 0.999996 | 0.999994 | 0.002931 | 0.999999 | 0.998 | 28,544 | 72,315 |
-| `satclip-vit16-l10` | `int4` | 0.72 | 2.82× | 0.999083 | 0.998827 | 0.042608 | 0.999796 | 0.979 | 23,648 | 59,911 |
-| `sinr` | `fp32` | 2.08 | 1.00× | 1.000000 | 1.000000 | 0.000000 | 1.000000 | 1.000 | 273,072 | 319,988 |
-| `sinr` | `fp16` | 1.05 | 1.98× | 1.000000 | 1.000000 | 0.000343 | 1.000000 | 0.999 | 138,223 | 161,971 |
-| `sinr` | `int8` | 0.58 | 3.60× | 0.999870 | 0.999622 | 0.011940 | 0.999988 | 0.987 | 75,911 | 88,952 |
-| `sinr` | `int4` | 0.38 | 5.48× | 0.975937 | 0.913975 | 0.149523 | 0.998777 | 0.867 | 49,797 | 58,352 |
-| `nerf-earth-hashgrid-depth4` | `fp32` | 7.36 | 1.00× | 1.000000 | 1.000000 | 0.000000 | 1.000000 | 1.000 | 964,955 | 897,660 |
-| `nerf-earth-hashgrid-depth4` | `fp16` | 4.09 | 1.80× | 0.999999 | 0.999996 | 0.001351 | 1.000000 | 1.000 | 535,577 | 498,226 |
-| `nerf-earth-hashgrid-depth4` | `int8` | 2.50 | 2.94× | 0.999806 | 0.999393 | 0.017286 | 0.999973 | 0.997 | 328,130 | 305,247 |
-| `nerf-earth-hashgrid-depth4` | `int4` | 1.84 | 4.00× | 0.957994 | 0.870108 | 0.263323 | 0.989113 | 0.971 | 241,205 | 224,384 |
+#### Median Drift by Quantization Tier (Non-Reference Rows)
+
+| Precision | Presets | Median Compression | Median Cosine Mean | Median Cosine $p_{05}$ | Median Rel. $L_2$ Err | Median Linear CKA | Median kNN@10 | Median Bits / SH DoF | Median Bits / Cell |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `fp16` | 27 | 1.83× | 1.000000 | 1.000000 | 0.00034 | 1.000000 | 0.9996 | 55,204 | 96,722 |
+| `int8` | 27 | 2.94× | 0.999978 | 0.999949 | 0.00592 | 0.999991 | 0.9955 | 31,830 | 69,870 |
+| `int4` | 29 | 3.82× | 0.995784 | 0.992009 | 0.08799 | 0.998514 | 0.9420 | 23,648 | 56,764 |
+
+#### Per-Preset Quantization Drift & Rate-Resolution (31 ONNX Presets)
+
+| Model | Ref | Ref (MiB) | INT4 (MiB) | INT4 Comp. | INT8 Rel. $L_2$ | INT8 kNN@10 | INT4 Cos Mean | INT4 Cos $p_{05}$ | INT4 Rel. $L_2$ | INT4 CKA | INT4 kNN@10 | Ref Bits / SH DoF | INT4 Bits / SH DoF | INT4 Bits / Cell |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `climplicit` | `fp32` | 15.65 | 2.62 | 5.98× | 0.02606 | 0.966 | 0.939027 | 0.864606 | 0.32364 | 0.975913 | 0.689 | 67,796 | 11,334 | 44,561 |
+| `csp-fmow` | `fp32` | 0.81 | 0.17 | 4.82× | 0.00312 | 0.992 | 0.997107 | 0.996655 | 0.07601 | 0.993251 | 0.950 | 106,186 | 22,037 | 28,936 |
+| `csp-inat` | `fp32` | 0.79 | 0.15 | 5.15× | 0.00321 | 0.978 | 0.999717 | 0.999436 | 0.04780 | 0.990877 | 0.780 | 184,590 | 35,836 | 29,336 |
+| `gair` | `fp32` | 39.20 | 6.40 | 6.13× | 0.00847 | 0.985 | 0.989767 | 0.982916 | 0.11953 | 0.999567 | 0.853 | 177,827 | 29,033 | 505,411 |
+| `geoclip` | `fp32` | 36.20 | 5.92 | 6.11× | 0.01252 | 0.988 | 0.983358 | 0.976401 | 0.18091 | 0.990804 | 0.851 | 137,464 | 22,483 | 5,895 |
+| `geoclosp` | `fp32` | 2.42 | 0.63 | 3.82× | 0.00592 | 0.989 | 0.996234 | 0.990961 | 0.07951 | 0.994012 | 0.873 | 70,346 | 18,402 | 43,409 |
+| `gtloc` | `fp32` | 36.19 | 5.92 | 6.11× | 0.01248 | 0.990 | 0.982765 | 0.973263 | 0.17750 | 0.994167 | 0.868 | 143,463 | 23,472 | 9,671 |
+| `hydroloc` | `fp32` | 4.07 | 0.70 | 5.83× | 0.01522 | 0.996 | 0.977205 | 0.972365 | 0.21311 | 0.989519 | 0.925 | 21,335 | 3,662 | 15,362 |
+| `le-sinr` | `fp32` | 2.33 | 0.42 | 5.53× | 0.01522 | 0.987 | 0.978489 | 0.948557 | 0.20015 | 0.989857 | 0.858 | 115,699 | 20,908 | 49,134 |
+| `mind` | `int8` | 112.49 | 69.46 | 1.62× | — | — | 0.965896 | 0.912697 | 0.22008 | 0.980410 | 0.804 | 653,484 | 403,503 | 3,434,152 |
+| `mind-3072` | `int8` | 112.49 | 69.46 | 1.62× | — | — | 0.889555 | 0.846625 | 0.46248 | 0.981946 | 0.785 | 445,950 | 275,359 | 151,771 |
+| `nerf-earth` | `fp32` | 4306.15 | 611.47 | 7.04× | 0.00548 | 0.986 | 0.999543 | 0.998638 | 0.02798 | 0.999817 | 0.960 | 22,576,633 | 3,205,873 | 13,178,566 |
+| `nerf-earth-hashgrid-depth4` | `fp32` | 7.36 | 1.84 | 4.00× | 0.01729 | 0.997 | 0.957994 | 0.870108 | 0.26332 | 0.989113 | 0.971 | 964,955 | 241,205 | 224,384 |
+| `nerf-earth-smooth-global` | `fp32` | 6.36 | 1.68 | 3.79× | 0.01104 | 0.999 | 0.983649 | 0.965783 | 0.17504 | 0.998374 | 0.981 | 1,480,998 | 390,370 | 241,265 |
+| `osmgraphclip` | `fp32` | 5.98 | 4.51 | 1.33× | 0.00227 | 0.997 | 0.999478 | 0.999087 | 0.03060 | 0.999788 | 0.970 | 24,775 | 18,664 | 68,751 |
+| `osmgraphclip-a-l10` | `fp32` | 2.04 | 0.73 | 2.81× | 0.00216 | 0.999 | 0.999552 | 0.999371 | 0.02980 | 0.999804 | 0.981 | 66,980 | 23,833 | 54,377 |
+| `osmgraphclip-a-l40` | `fp32` | 5.98 | 4.51 | 1.33× | 0.00166 | 0.998 | 0.999723 | 0.999565 | 0.02288 | 0.999859 | 0.979 | 28,441 | 21,426 | 41,361 |
+| `osmgraphclip-ms-l10` | `fp32` | 2.04 | 0.73 | 2.81× | 0.00307 | 0.997 | 0.999066 | 0.998509 | 0.04232 | 0.999700 | 0.977 | 42,867 | 15,253 | 54,479 |
+| `satclip` | `fp32` | 5.96 | 4.48 | 1.33× | 0.00230 | 0.998 | 0.999416 | 0.999235 | 0.03384 | 0.999796 | 0.974 | 31,239 | 23,505 | 43,340 |
+| `satclip-resnet18-l10` | `fp32` | 2.04 | 0.72 | 2.82× | 0.00329 | 0.999 | 0.998881 | 0.998531 | 0.04704 | 0.999723 | 0.976 | 66,793 | 23,648 | 57,885 |
+| `satclip-resnet18-l40` | `fp32` | 5.96 | 4.48 | 1.33× | 0.00242 | 0.998 | 0.999345 | 0.999166 | 0.03600 | 0.999790 | 0.977 | 31,239 | 23,505 | 43,840 |
+| `satclip-resnet50-l10` | `fp32` | 2.04 | 0.72 | 2.82× | 0.00345 | 0.998 | 0.998745 | 0.998406 | 0.04989 | 0.999692 | 0.980 | 66,793 | 23,648 | 56,764 |
+| `satclip-resnet50-l40` | `fp32` | 5.96 | 4.48 | 1.33× | 0.00236 | 0.997 | 0.999383 | 0.999173 | 0.03490 | 0.999764 | 0.972 | 31,239 | 23,505 | 43,396 |
+| `satclip-vit16-l10` | `fp32` | 2.04 | 0.72 | 2.82× | 0.00293 | 0.998 | 0.999083 | 0.998827 | 0.04261 | 0.999796 | 0.979 | 66,793 | 23,648 | 59,911 |
+| `sinr` | `fp32` | 2.08 | 0.38 | 5.48× | 0.01194 | 0.987 | 0.975937 | 0.913975 | 0.14952 | 0.998777 | 0.867 | 273,072 | 49,796 | 58,352 |
+| `sled` | `fp32` | 54.16 | 8.78 | 6.17× | 0.00703 | 0.991 | 0.995784 | 0.992956 | 0.08799 | 0.997856 | 0.898 | 257,575 | 41,756 | 130,292 |
+| `sled-s2` | `fp32` | 54.16 | 8.78 | 6.17× | 0.00745 | 0.989 | 0.995226 | 0.992009 | 0.09339 | 0.998514 | 0.903 | 270,292 | 43,818 | 156,826 |
+| `taxabind` | `fp32` | 36.20 | 5.92 | 6.11× | 0.00884 | 0.987 | 0.989175 | 0.976111 | 0.12436 | 0.998856 | 0.870 | 172,142 | 28,156 | 95,832 |
+| `terranova` | `fp32` | 193.15 | — | — | — | — | — | — | — | — | — | 918,501 | — | — |
+| `terranova-st` | `fp32` | 589.33 | — | — | — | — | — | — | — | — | — | 2,940,886 | — | — |
+| `tte` | `fp32` | 13.14 | 7.37 | 1.78× | 0.01652 | 0.996 | 0.976257 | 0.958739 | 0.21403 | 0.995781 | 0.942 | 95,364 | 53,463 | 100,491 |
 
 ### Key Takeaways
 
-- **Spherical topology defects stand out immediately.** `xyz` matches exact analytical theory ($L = 1 / R = 0.000157/\text{km}$, anisotropy `1.00`, seam `1.00`, polar magnification `1.00`, $\ell_{95} = 1$). Planar `sincos` exhibits `5.44×` polar magnification and anisotropy; `sinr` inherits `2.89×` polar pinching; `geoclip` shows a `2.15×` EqualEarth antimeridian jump; and `csp-inat` suffers an `801.4×` seam tear at $\pm 180^\circ$ from non-periodic multiscale degree encodings. Even `sh40`'s `1.28×` polar magnification reflects SatCLIP's extra $\pi$ weight on zonal ($m=0$) harmonics.
-- **Spatial adaptivity and derivative fidelity separate smooth MLPs from hybrid hash grids.** Analytic baselines sit at `SAI ≈ 1.00`, whereas satellite- and land-trained encoders allocate `1.55×` (`satclip-vit16-l10`) to `2.49×` (`nerf-earth-hashgrid-depth4`) higher local Lipschitz sensitivity over land than ocean. On `ad_fd_discrepancy`, $C^\infty$-smooth `satclip-vit16-l10` stays near zero (`0.0022`), while `nerf-earth-hashgrid-depth4` jumps `42×` higher (`0.0929`, with `23.1` turning points / 1,000 km) due to trilinear hash-grid creases, and high-frequency `geoclip` (`0.4645`, `127.5` ReLU transitions and `75.8` turning points / 1,000 km) and `nerf` (`0.7478`) alias strongly across 10 km steps.
-- **Spectral bandwidth, rank, and uniformity diagnose collapse cleanly.** Effective bandwidth orders strictly as `xyz` ($\ell_{95}=1$) $<$ `sh40` ($39$, resolving its exact $L=40$ cutoff at $\ell_{99}=40$) $<$ `geoclip` ($46$) $<$ `nerf` ($47$). `geoclip` sits squarely inside the healthy $\alpha$-ReQ band (`1.27`, `RankMe = 179.6`, `uniformity = -3.20`), whereas `csp-inat` confirms severe dimensional and hyperspherical collapse (`alpha_req = 5.30`, `RankMe = 1.53`, `uniformity = -0.02`, `far_field_sidelobe_p99 = 1.000`).
-- **Tail cosine and kNN overlap catch `int4` quantization drift that CKA alone hides.** Across all three ONNX models, `fp16` and `int8` remain nearly lossless (`CKA >= 0.99997`, `kNN@10 >= 0.987`, strict monotonic drift ordering `fp16 < int8 < int4`). At `int4`, `satclip-vit16-l10` stays tight (`cos_p05 = 0.9988`, `kNN@10 = 0.979`, `23.6k bits/SH DoF`), whereas `sinr` drops `kNN@10` to `0.867` (`cos_p05 = 0.914`) despite `CKA = 0.9988`, and `nerf-earth-hashgrid-depth4` shows the expected 4-bit hash-table sensitivity (`rel_l2 = 0.263`, `cos_p05 = 0.870`).
+- **Spherical topology defects separate native-sphere encoders from planar and Equal-Earth models.** Analytic `xyz` and `spherical-harmonics` match exact spherical theory (anisotropy `1.00`, seam `1.00`, polar magnification `1.00`). At the antimeridian, `terramind-base` records `3.38e10` because $0.25^\circ$ coordinate rounding makes median $0.10^\circ$ interior pairs identical (`baseline_l2_median = 0.0`) while $\pm 179.95^\circ$ map to distinct tokens (and rank-1 cell-boundary FD steps push `anisotropy_p95` to `1.68e10`). Non-periodic degree encodings tear sharply in `csp-fmow` (`1220.59×`) and `csp-inat` (`801.40×`), while Equal-Earth and planar inputs show persistent seam jumps in `hydroloc` (`69.22×`), `sled` (`38.97×`), `climplicit` (`33.58×`), `mind` (`28.54×`), `sled-s2` (`25.43×`), `mind-head` (`20.29×`), and `mind-3072` (`18.55×`). Near the poles, `sincos` (`5.44×`), `sled-s2` (`3.06×`), `sinr` (`2.89×`), `csp-fmow` (`2.84×`), `sled` (`2.80×`), and `climplicit` (`2.62×`) magnify east-west gradients, whereas EO foundation encoders `galileo-tiny` (`0.36×`) and `galileo-tiny-dec` (`0.53×`) attenuate polar sensitivity.
+- **Land-adaptive capacity and derivative fidelity distinguish architectural families.** Analytic baselines stay near `SAI = 1.00`, whereas land-trained hybrid hash-grid, Voronoi, and EO-FM encoders concentrate sensitivity over land: `nerf-earth` (`10.72×`), `terranova` (`3.84×`), `terranova-st` (`3.52×`), `tte` (`3.06×`), `nerf-earth-hashgrid-depth4` (`2.49×`), `galileo-tiny-dec` (`1.79×`), and `galileo-tiny` (`1.74×`). On `ad_fd_discrepancy`, $C^\infty$-smooth SH+SIREN encoders stay near zero (`0.0017–0.0031`), followed by `galileo-tiny` (`0.0054`) and `climplicit` (`0.0064`); hash-grid and WIRE hybrids jump sharply (`nerf-earth-hashgrid-depth4` `0.0929`, `terranova-st` `0.1539`, `terranova` `0.1588`, `nerf-earth` `0.5734`); and high-frequency RFF/NeRF models alias strongly across 10 km steps (`gair` `0.4113`, `geoclip` `0.4645`, `gtloc` `0.4835`, `taxabind` `0.4856`, `nerf` `0.7478`, with `71.3–77.6` turning points / 1,000 km for RFF capsules). Note that `csp-fmow` uses `GELU` (`0` CPWL modules) while `csp-inat` uses `LeakyReLU` (`2` CPWL modules, `8.0` transitions / 1,000 km).
+- **Spectral bandwidth, rank, uniformity, and locality expose both rich capacity and collapse.** Effective spherical bandwidth peaks in `nerf` ($\ell_{95}=47$), `geoclip` ($46$), and `gtloc`/`mind-3072`/`rff3072` ($45$). Among pretrained models, `mind-3072` (`RankMe = 607.00`, `uniformity = -3.98`, `far_field_sidelobe_p99 = 0.053`) and `hydroloc` (`RankMe = 230.52`, `uniformity = -3.89`, `sidelobe_p99 = 0.144`) achieve the broadest spectral capacity and cleanest hyperspherical spread alongside analytic `sh40` (`622.35`, `-3.96`) and `rff3072` (`514.16`, `-3.87`). At the opposite extreme, `terramind-base` (`uniformity = -0.004`, `RankMe = 3.07`, `far_neighbor_rate = 0.855`), `csp-fmow` (`-0.01`, `4.50`), `csp-inat` (`-0.02`, `1.53`), and `galileo-tiny-dec` (`-0.12`, `11.08`) exhibit severe directional concentration and near-unit far-field sidelobes (`0.996–1.000`).
+- **Quantization drift stays negligible through INT8 and splits sharply by architecture at INT4.** Across 27 `fp16` exports (median `1.83×` compression), drift is virtually lossless (median `cosine_mean = 1.000000`, `rel_l2 = 0.00034`, `kNN@10 = 0.9996`, `CKA >= 0.999996`). Across 27 `int8` exports (median `2.94×`), drift remains small (median `cosine_mean = 0.999978`, `rel_l2 = 0.00592`, `kNN@10 = 0.9955`), with `osmgraphclip-a-l40` tightest (`rel_l2 = 0.00166`) and deep 16-layer `climplicit` loosest (`rel_l2 = 0.02606`, `kNN@10 = 0.966`). At `int4` (`n=29`, median `3.82×`), deep sinusoidal/H-SIREN networks and small hash grids degrade fastest: `mind-3072` vs. `int8` (`cos_mean = 0.889555`, `cos_p05 = 0.846625`, `rel_l2 = 0.46248`, `kNN@10 = 0.785`), `climplicit` (`cos_mean = 0.939027`, worst `CKA = 0.975913` and `kNN@10 = 0.689`), and `nerf-earth-hashgrid-depth4` (`rel_l2 = 0.26332`). By contrast, SH+SIREN checkpoints (`osmgraphclip-a-l40` `rel_l2 = 0.02288`, `kNN@10 = 0.979`; `osmgraphclip-a-l10` `kNN@10 = 0.981`) and `nerf-earth` (`7.04×`, `4,306` to `611.5 MiB`, `cos_mean = 0.999543`, `rel_l2 = 0.02798`, `kNN@10 = 0.960`) stay remarkably resilient. On rate-resolution efficiency, `hydroloc` spends the fewest bits per harmonic DoF (`21,335` FP32; `3,662` INT4) and `geoclip` leads bits per resolved cell (`36,041` FP32; `5,895` INT4), roughly three orders of magnitude leaner than `nerf-earth` (`22.6M` bits/DoF and `92.8M` bits/cell at FP32; `3.21M` and `13.18M` at INT4) and `terranova-st` (`2.94M` bits/DoF and `4.24M` bits/cell at FP32).
 
 ---
 
