@@ -30,6 +30,7 @@ nav = [
   { "Benchmarks" = [
     { "CoordBench Evaluation Suite" = "benchmarks/coordbench.md" },
     { "Implicit Spatial Resolution" = "benchmarks/implicit-resolution.md" },
+    { "INR Representation Metrics" = "benchmarks/inr-metrics.md" },
   ] },
   { "Contributing" = [
     { "Contributing Guide" = "contributing/index.md" },

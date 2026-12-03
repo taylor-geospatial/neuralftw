@@ -1,0 +1,536 @@
+# INR Representation Metrics
+
+Downstream CoordBench scores measure how well a geographic location encoder $f: S^2 \to \mathbb{R}^D$ supports a specific probe on a specific dataset, but accuracy alone hides *how* the encoder represents the Earth.
+Two encoders with nearly identical $R^2$ can behave very differently across continents versus oceans, across the antimeridian ($\pm 180^\circ$) or poles, under automatic differentiation, or after INT8/INT4 ONNX quantization.
+
+NeuralFTW's `neuralftw.analysis` package pairs three existing spatial-diagnostic pillars with seven representation-geometry, spectral, and codec metric families adapted from Implicit Neural Representation (INR), NeRF, and 3D Gaussian Splatting (3DGS) research:
+
+| Module | Diagnostic Pillar | Primary Question Answered |
+|---|---|---|
+| [`variogram.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/variogram.py) *(existing)* | [Implicit Spatial Resolution](implicit-resolution.md) | At what isotropic geodesic lag (`half_sill_km`) do embeddings decorrelate? |
+| [`intrinsic_dim.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/intrinsic_dim.py) *(existing)* | [Intrinsic Dimension & PR](implicit-resolution.md#intrinsic-dimension-and-participation-ratio-100-km-grid) | How many linear (`PR`) and local nonlinear (`TwoNN`, `MLE`, `TLE`, `FisherS`) dimensions do embeddings span? |
+| [`profile.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/profile.py) *(existing)* | [Compute Profiling](../getting-started/cli.md#throughput-flops-macs-and-memory-profiling) | How fast and memory-intensive is inference across PyTorch and ONNX backends? |
+| [`geometry.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/geometry.py) *(families 1, 3, 4)* | Pullback Geometry, Spherical Topology & Smoothness | How strongly and anisotropically does $f$ stretch land vs. ocean, are there seam/polar defects, and are its gradients smooth and faithful? |
+| [`spectral.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/spectral.py) *(families 2, 5, 6)* | Spherical Harmonics, Eigenspectrum Rank & Locality | What spherical-harmonic frequencies carry energy, is the eigenspectrum or weight rank collapsing, and do distant places collide? |
+| [`codec.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/codec.py) *(family 7)* | Rate-Resolution, Quantization Drift & Spline Density | How many bits on disk buy each resolved spatial unit, does quantization preserve geometry, and how densely does $f$ fold space? |
+
+## Quick-Reference Summary
+
+| Family | Key Metric(s) | Plain-English Intuition | Ideal Direction / Range | Access Mode | Key Paper(s) |
+|---|---|---|---|---|---|
+| **1. Pullback Metric** | `local_lipschitz_median`, `anisotropy_median`, `area_distortion_median`, `dirichlet_energy`, `spatial_adaptivity_index` | How hard and unevenly the rubber map sheet stretches locally, and whether land gets finer stretch than ocean. | Task-dependent `local_lipschitz`; `anisotropy` near `1.0`; `spatial_adaptivity_index > 1.0` for land-focused encoders. | Black-box (`FD`) / PyTorch (`autograd`) | Hyung et al. (2024); Spectral-GS (2025); NeuRBF (2023); FLAIR (2026); NeST-Splatting (2025); McGinnis et al. (ICLR 2026) |
+| **2. SH Spectrum** | `l_90`, `l_95`, `l_99`, `nyquist_km_95`, `spectral_decay_slope`, `spectral_entropy` | Bass-vs-treble equalizer on the globe: where 95% of spatial energy ends and how smoothly detail rolls off. | Higher `l_95` (smaller `nyquist_km_95`) for fine tasks; moderate positive decay slope; higher `spectral_entropy` = multi-scale coverage. | Black-box | BACON (2022); WIRE (2023); FINER (2024); Shi et al. (2024); Rußwurm et al. (2024); Spectral-GS (2025) |
+| **3. Spherical Topology** | `seam_jump_ratio`, `polar_magnification_ratio`, `polar_anisotropy_ratio`, `ew_ns_ratio` | Whether the globe wallpaper tears at $\pm 180^\circ$ or pinches east-west near the poles. | All four ratios near `1.0` (seam/pole invariant and directionally isotropic). | Black-box | Rußwurm et al. (2024) |
+| **4. Smoothness & Derivatives** | `ad_fd_jacobian_discrepancy`, `local_roughness_ratio`, `laplacian_norm_median`, `curvature_to_gradient_ratio` | Smooth silk vs. crumpled foil: whether autodiff slopes match macroscopic slopes and whether sub-grid ripples alias. | `ad_fd_jacobian_discrepancy` near `0.0` at small $\epsilon$; low `local_roughness_ratio` and controlled `curvature_to_gradient_ratio`. | PyTorch (`ad_fd`) / Black-box (`roughness`) | Chetan et al. (2025); Zip-NeRF (2023); Mip-Splatting (2024); Analytic-Splatting (2024) |
+| **5. Spectrum Rank & Uniformity** | `alpha_req`, `effective_rank`, `weight_stable_rank`, `hyperspherical_uniformity` | How many crayons out of $D$ are actively used, whether MLP weights collapse in rank, and how evenly points tile the hypersphere. | `alpha_req` near `1.0–2.0`; higher `effective_rank` & `weight_stable_rank`; more negative `hyperspherical_uniformity`. | Black-box / PyTorch (`weight_stable_rank`) | Agrawal et al. (2022); RankMe (2023); Hyung et al. (2024); McGinnis et al. (ICML 2026); Wang & Isola (2020) |
+| **6. Spatial Locality** | `far_field_sidelobe_p99`, `knn_geo_purity`, `far_neighbor_rate`, `distance_spearman_local`, `local_to_global_kernel_ratio` | Clean local spotlight vs. hall-of-mirrors doppelgänger coordinates caused by periodic aliasing or hash collisions. | Low `far_field_sidelobe_p99` & `far_neighbor_rate`; high `knn_geo_purity`, `distance_spearman_local`, and `local_to_global_kernel_ratio`. | Black-box | Instant-NGP (2022); NeuRBF (2023); FLAIR (2026); MLP-Splatting (2026) |
+| **7. Codec & Splines** | `linear_cka`, `cosine_p05`, `knn_overlap_at_k`, `bits_per_harmonic_dof`, `bits_per_resolved_cell`, `relu_transitions_per_1000km`, `turning_points_per_1000km` | Storage efficiency (bits per resolved feature), geometric fidelity after quantization, and origami crease density along transects. | `linear_cka`, `cosine_p05`, `knn_overlap_at_k` near `1.0`; lower bits per DoF/cell; higher `score_per_mib`; task-appropriate spline density. | Black-box / PyTorch (`relu_transitions`) | Kim & Fridovich-Keil (2025); MoRIC (2025); TINC (2023); SplineCam (2023); Kornblith et al. (2019) |
+
+---
+
+## 1. Pullback Riemannian Metric, Anisotropy, and Spatial Adaptivity
+
+Implemented in [`src/neuralftw/analysis/geometry.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/geometry.py): `tangent_jacobian_fd`, `tangent_jacobian_autograd`, `pullback_metric_stats`, and `analyze_geometry`.
+
+!!! tip "Plain-English Explanation"
+    **What it actually represents.** Imagine printing the globe on a flexible rubber map sheet and stretching it into the encoder's high-dimensional embedding space. At any coordinate on Earth, the pullback metric tells you four things about that rubber sheet: how hard it is stretched along its steepest direction (*local Lipschitz sensitivity*, or local zoom level), whether it stretches evenly like a circle or pulls into a skinny needle in one direction (*anisotropy*), how much a small patch of ground expands in feature area (*area distortion*), and whether the encoder spends more of its stretching budget on complex continents than on featureless open ocean (*Spatial Adaptivity Index*).
+
+    **Why it is useful to look at.** Global half-sill distance (`variogram.py`) averages sensitivity across the entire planet into one scalar. Two encoders can post the exact same half-sill distance and similar CoordBench scores while hiding very different pathologies: one might waste half its capacity oscillating over the Pacific Ocean (`spatial_adaptivity_index ≈ 1`), while another might collapse locally into 1D needle-like directions (`anisotropy >> 1`, the exact degeneracy studied in 3D Gaussian Splatting by Hyung et al., 2024 and Spectral-GS, 2025) or exhibit sharp Lipschitz spikes (`local_lipschitz_p95 / median >> 1`) that destabilize spatial extrapolation and inverse optimization (McGinnis et al., ICLR 2026).
+
+### Mathematical Definition
+
+At each coordinate $x = (\lambda, \phi) \in S^2$ (longitude $\lambda$, latitude $\phi$ in degrees, Earth radius $R = 6{,}371\text{ km}$), let $(\hat{e}_E, \hat{e}_N)$ denote the orthonormal local tangent frame pointing due East ($90^\circ$ bearing) and due North ($0^\circ$ bearing).
+The tangent Jacobian $J(x) = [\partial_E f(x),\, \partial_N f(x)] \in \mathbb{R}^{D \times 2}$ measures embedding change per kilometer:
+
+- **Black-box geodesic finite differences (`tangent_jacobian_fd`).** Displaces $x$ by $\pm \epsilon$ km along exact spherical geodesics (reusing the direct spherical geodesic formulation of `variogram.py`):
+
+  $$\partial_E f(x) \approx \frac{f\big(\exp_x(+\epsilon \hat{e}_E)\big) - f\big(\exp_x(-\epsilon \hat{e}_E)\big)}{2\epsilon}, \qquad \partial_N f(x) \approx \frac{f\big(\exp_x(+\epsilon \hat{e}_N)\big) - f\big(\exp_x(-\epsilon \hat{e}_N)\big)}{2\epsilon}.$$
+
+- **Exact PyTorch autograd (`tangent_jacobian_autograd`).** Differentiates $f$ with respect to $(\lambda, \phi)$ in degrees and converts to per-kilometer tangent derivatives with the spherical metric factors (clamping $\cos\phi$ away from zero near the exact poles for numerical stability across CPU, MPS, and CUDA):
+
+  $$\partial_E f(x) = \frac{180}{\pi R \cos\phi}\,\frac{\partial f}{\partial \lambda}, \qquad \partial_N f(x) = \frac{180}{\pi R}\,\frac{\partial f}{\partial \phi}.$$
+
+The **pullback Riemannian metric tensor** induced on $S^2$ by $f$ is the $2 \times 2$ positive semidefinite matrix
+
+$$G(x) = J(x)^\top J(x) \in \mathbb{R}^{2 \times 2}.$$
+
+Let $\sigma_1(x) \ge \sigma_2(x) \ge 0$ be the singular values of $J(x)$ (equivalently, $\sigma_1(x)^2, \sigma_2(x)^2$ are the eigenvalues of $G(x)$). From $J(x)$, `pullback_metric_stats` computes:
+
+- **Local Lipschitz sensitivity:** $L(x) = \|J(x)\|_2 = \sigma_1(x)$, summarized by `local_lipschitz_median`, `local_lipschitz_p95`, and `local_lipschitz_max`.
+- **Local anisotropy (condition number):** $\kappa(x) = \sigma_1(x) / \max(\sigma_2(x), \varepsilon)$, summarized by `anisotropy_median` and `anisotropy_p95`. Values near `1.0` indicate conformal, disk-like local geometry; large values indicate stretched, needle-like local collapse (Hyung et al., 2024; Spectral-GS, 2025).
+- **Area distortion factor:** $A(x) = \sqrt{\det G(x)} = \sigma_1(x)\,\sigma_2(x)$, summarized by `area_distortion_median`.
+- **Dirichlet energy:** global smoothness roughness budget
+
+  $$\mathcal{E}_D = \frac{1}{N} \sum_{i=1}^{N} \|J(x_i)\|_F^2 = \frac{1}{N} \sum_{i=1}^{N} \big(\sigma_1(x_i)^2 + \sigma_2(x_i)^2\big).$$
+
+- **Spatial Adaptivity Index (SAI):** when a boolean `land_mask` containing both land and ocean points is supplied, measures whether representational capacity concentrates over land rather than uniformly over water (motivated by adaptive allocation in NeuRBF, FLAIR, and Neural Shell Texture Splatting):
+
+  $$\text{SAI} = \frac{\operatorname{median}_{x \in \text{land}} \sigma_1(x)}{\operatorname{median}_{x \in \text{ocean}} \sigma_1(x)}.$$
+
+### Example
+
+```python
+from neuralftw.analysis.geometry import (
+    analyze_geometry,
+    pullback_metric_stats,
+    tangent_jacobian_fd,
+)
+from neuralftw.analysis.variogram import sample_sphere_points
+from neuralftw.models import get_model
+
+encoder = get_model('satclip', device='cpu')
+lon, lat = sample_sphere_points(n=256, seed=0)
+
+jac = tangent_jacobian_fd(encoder, lon, lat, eps_km=10.0)
+stats = pullback_metric_stats(jac)
+print(
+    f'Lipschitz={stats["local_lipschitz_median"]:.4f}/km, '
+    f'anisotropy={stats["anisotropy_median"]:.2f}, '
+    f'dirichlet={stats["dirichlet_energy"]:.4f}'
+)
+
+# Full geometry summary (includes land/ocean SAI, seams, poles, and roughness)
+summary = analyze_geometry(encoder, n_points=256, eps_km=10.0, land_mask=True, seed=0)
+print(f'SAI (land/ocean)={summary["spatial_adaptivity_index"]:.2f}')
+```
+
+---
+
+## 2. Spherical Harmonic Power Spectrum, Effective Bandwidth, and Spectral Entropy
+
+Implemented in [`src/neuralftw/analysis/spectral.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/spectral.py): `spherical_harmonic_power_spectrum`.
+
+!!! tip "Plain-English Explanation"
+    **What it actually represents.** Think of the graphic equalizer bars on a stereo, except wrapped around the whole Earth. Low spherical-harmonic degrees ($\ell = 1, 2, 3$) are the "bass" notes: smooth continental waves like north-south climate zones and broad hemisphere patterns. High degrees ($\ell = 20, 30, \dots$) are the "treble" notes: crisp coastlines, mountain chains, and city-scale ripples. The power spectrum $C_\ell$ plots how loud each frequency band is; $\ell_{95}$ marks the cutoff where 95% of the encoder's spatial energy ends; the spectral decay slope measures how steeply treble fades out; and spectral entropy asks whether energy spreads richly across many spatial scales or piles into just one narrow band.
+
+    **Why it is useful to look at.** Two models can share almost the same variogram half-sill distance while having completely different frequency profiles: one may smoothly distribute power from $\ell = 1$ to $\ell = 40$, while another may combine a giant $\ell = 1$ continental wave with jagged high-frequency noise or hit a hard brick wall at $\ell = 10$ (such as `L=10` spherical-harmonic checkpoints). Evaluating frequency content directly on $S^2$ (rather than via a flat 2D FFT on `(lon, lat)` pixels, which distorts area near the poles and invents fake edge discontinuities at $\pm 180^\circ$) reveals spectral bias, effective band limits, and multiscale capacity directly (BACON, 2022; WIRE, 2023; FINER, 2024; Shi et al., 2024; Rußwurm et al., 2024).
+
+### Mathematical Definition
+
+Each embedding channel $f_d(\theta, \varphi)$ (colatitude $\theta = \frac{\pi}{2} - \phi \in [0, \pi]$, azimuth $\varphi \in [0, 2\pi)$) expands in orthonormal spherical harmonics $Y_\ell^m$:
+
+$$f_d(\theta, \varphi) = \sum_{\ell=0}^{\ell_{\max}} \sum_{m=-\ell}^{\ell} a_{\ell m}^{(d)}\, Y_\ell^m(\theta, \varphi), \qquad a_{\ell m}^{(d)} = \int_{S^2} f_d(\theta, \varphi)\,\overline{Y_\ell^m(\theta, \varphi)}\,\mathrm{d}\Omega.$$
+
+`spherical_harmonic_power_spectrum` evaluates $a_{\ell m}^{(d)}$ numerically without planar-grid distortion using exact Gauss–Legendre quadrature in $\mu = \cos\theta = \sin(\text{lat})$ with $\ell_{\max} + 1$ latitude nodes and uniform-longitude FFT across $2\ell_{\max} + 2$ longitudes.
+Summing across orders $m$ and channels $d$ yields the **rotation-invariant angular power spectrum**:
+
+$$C_\ell = \frac{1}{2\ell + 1} \sum_{m=-\ell}^{\ell} \sum_{d=1}^{D} \left|a_{\ell m}^{(d)}\right|^2, \qquad \ell = 0, 1, \dots, \ell_{\max}.$$
+
+From $\{C_\ell\}$, the function derives:
+
+- **Effective spherical bandwidth (`l_90`, `l_95`, `l_99`):** smallest non-DC degree $L \ge 1$ capturing fraction $q \in \{0.90, 0.95, 0.99\}$ of total non-DC energy (returning `0` if total non-DC energy is zero):
+
+  $$\ell_q = \min\left\{L \ge 1 : \frac{\sum_{\ell=1}^{L} C_\ell}{\sum_{\ell=1}^{\ell_{\max}} C_\ell} \ge q\right\}.$$
+
+- **Effective Nyquist resolution (`nyquist_km_95`):** half-wavelength on Earth corresponding to $\ell_{95}$ (`NaN` if $\ell_{95} = 0$):
+
+  $$h_{\text{Nyquist}, 95} = \frac{\pi R}{\ell_{95}}.$$
+
+- **Spectral decay slope (`spectral_decay_slope`):** power-law decay exponent $\beta$ estimated by ordinary least squares on $\ln C_\ell \approx c - \beta \ln \ell$ across positive bins with $\ell \ge 1$. Larger $\beta$ indicates stronger low-frequency bias; smaller $\beta$ indicates flatter, higher-frequency spectra.
+- **Normalized spectral entropy (`spectral_entropy`):** Shannon entropy of the normalized degree energy distribution $p_\ell = C_\ell / \sum_{k=0}^{\ell_{\max}} C_k$ scaled to $[0, 1]$ (paralleling covariance spectral entropy in Spectral-GS, 2025):
+
+  $$H_{\text{spec}} = -\frac{1}{\ln(\ell_{\max} + 1)} \sum_{\ell=0}^{\ell_{\max}} p_\ell \ln p_\ell \in [0, 1].$$
+
+Setting `normalize=True` L2-normalizes embeddings before projection so $C_\ell$ measures directional structure independent of embedding magnitude.
+
+### Example
+
+```python
+from neuralftw.analysis.spectral import spherical_harmonic_power_spectrum
+from neuralftw.models import get_model
+
+encoder = get_model('satclip', device='cpu')
+spec = spherical_harmonic_power_spectrum(encoder, lmax=32)
+print(
+    f'l_90={spec["l_90"]}, l_95={spec["l_95"]}, l_99={spec["l_99"]}, '
+    f'nyquist_95={spec["nyquist_km_95"]:.1f} km, '
+    f'slope={spec["spectral_decay_slope"]:.2f}, '
+    f'entropy={spec["spectral_entropy"]:.3f}'
+)
+```
+
+---
+
+## 3. Spherical Topology, Antimeridian Seam Discontinuity, and Polar Pinching
+
+Implemented in [`src/neuralftw/analysis/geometry.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/geometry.py): `antimeridian_seam_discontinuity`, `polar_pinching_ratio`, and `directional_isotropy_ratio`.
+
+!!! tip "Plain-English Explanation"
+    **What it actually represents.** Imagine wrapping a flat rectangular sheet of wallpaper around a beach ball. Unless the artwork was crafted for a sphere, two seams give it away: where the left and right edges meet at the International Date Line ($\pm 180^\circ$ longitude), the pattern abruptly breaks instead of joining seamlessly (*antimeridian seam discontinuity*), and as the paper bunches toward the North and South Poles, lines squeeze tightly east-west while remaining loose north-south (*polar pinching* and *directional anisotropy*).
+
+    **Why it is useful to look at.** Most downstream geospatial datasets (urban surveys, agriculture, temperate climate stations, citizen-science species checklists) cluster in mid-latitude land regions and rarely straddle $\pm 180^\circ$ (Fiji, Chukotka, Pacific islands) or high-Arctic/Antarctic latitudes ($|\text{lat}| > 75^\circ$). Encoders built on raw planar $(\text{lon}, \text{lat})$ inputs or naive non-periodic Fourier features can score competitively on CoordBench while harboring massive discontinuities across the antimeridian or $5\text{–}20\times$ east-west gradient blow-up near the poles. Spherical-harmonic and 3D unit-vector $(x, y, z)$ encoders (Rußwurm et al., 2024) satisfy spherical topology natively (`seam_jump_ratio ≈ 1`, `polar_magnification_ratio ≈ 1`, `ew_ns_ratio ≈ 1`).
+
+### Mathematical Definition
+
+- **Antimeridian seam discontinuity (`antimeridian_seam_discontinuity`).** Across `n_lats` latitudes $\phi_i \in [-\phi_{\max}, +\phi_{\max}]$, compare embeddings just west and east of the $\pm 180^\circ$ meridian:
+
+  $$\Delta_{\text{seam}}(\phi_i) = \left\|f(180^\circ - \varepsilon,\, \phi_i) - f(-180^\circ + \varepsilon,\, \phi_i)\right\|_2.$$
+
+  Because the geodesic separation between $(180^\circ - \varepsilon, \phi_i)$ and $(-180^\circ + \varepsilon, \phi_i)$ shrinks with latitude as $d_i = 2 R \arcsin(\cos\phi_i \sin\varepsilon)$, the estimator draws matched-lag baseline pairs at the same latitudes with identical great-circle distance $d_i$ and reports `seam_l2_median`, `baseline_l2_median`, and their ratio:
+
+  $$R_{\text{seam}} = \frac{\operatorname{median}_i \Delta_{\text{seam}}(\phi_i)}{\operatorname{median}_i \Delta_{\text{base}}(\phi_i)}.$$
+
+  A continuous spherical map yields $R_{\text{seam}} \approx 1.0$; a planar wrap discontinuity produces $R_{\text{seam}} \gg 1.0$.
+
+- **Polar pinching (`polar_pinching_ratio`).** Evaluates geodesic tangent Jacobians at `n_points` sampled in the polar caps ($|\phi| \ge \phi_{\text{polar}}$, default $75^\circ$) and in the equatorial belt ($|\phi| \le \phi_{\text{eq}}$, default $30^\circ$), returning `polar_lipschitz_median`, `equator_lipschitz_median`, `polar_anisotropy_median`, `equator_anisotropy_median`, and two ratios:
+
+  $$R_{\text{polar-mag}} = \frac{\operatorname{median}_{x \in \text{polar}} \sigma_1(x)}{\operatorname{median}_{x \in \text{eq}} \sigma_1(x)}, \qquad R_{\text{polar-aniso}} = \frac{\operatorname{median}_{x \in \text{polar}} \kappa(x)}{\operatorname{median}_{x \in \text{eq}} \kappa(x)}.$$
+
+  Planar degree-space encoders inflate $\partial_E f$ by $1 / \cos\phi$ near the poles, pushing both $R_{\text{polar-mag}}$ and $R_{\text{polar-aniso}}$ far above `1.0`.
+
+- **Directional isotropy (`directional_isotropy_ratio`).** From a tangent Jacobian array `(N, D, 2)`, compares median East versus North gradient magnitudes (`east_norm_median`, `north_norm_median`, and `ew_ns_ratio`):
+
+  $$R_{\text{EW/NS}} = \frac{\operatorname{median}_x \|\partial_E f(x)\|_2}{\operatorname{median}_x \|\partial_N f(x)\|_2}.$$
+
+  An isotropic global representation yields $R_{\text{EW/NS}} \approx 1.0$; a persistent departure from `1.0` exposes longitudinal-vs-latitudinal bias (such as unscaled degree encodings or latitude-dominated climate overfitting).
+
+### Example
+
+```python
+from neuralftw.analysis.geometry import (
+    antimeridian_seam_discontinuity,
+    directional_isotropy_ratio,
+    polar_pinching_ratio,
+    tangent_jacobian_fd,
+)
+from neuralftw.analysis.variogram import sample_sphere_points
+from neuralftw.models import get_model
+
+encoder = get_model('satclip', device='cpu')
+seam = antimeridian_seam_discontinuity(encoder, eps_deg=0.05, n_lats=64, seed=0)
+polar = polar_pinching_ratio(encoder, eps_km=10.0, n_points=128, seed=0)
+
+lon, lat = sample_sphere_points(n=256, seed=0)
+iso = directional_isotropy_ratio(tangent_jacobian_fd(encoder, lon, lat, eps_km=10.0))
+
+print(
+    f'seam_jump={seam["seam_jump_ratio"]:.2f}x, '
+    f'polar_mag={polar["polar_magnification_ratio"]:.2f}x, '
+    f'polar_aniso={polar["polar_anisotropy_ratio"]:.2f}x, '
+    f'EW/NS={iso["ew_ns_ratio"]:.2f}'
+)
+```
+
+---
+
+## 4. Higher-Order Smoothness, Derivative Fidelity, and Micro-Scale Aliasing
+
+Implemented in [`src/neuralftw/analysis/geometry.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/geometry.py): `ad_fd_jacobian_discrepancy` and `multiscale_roughness`.
+
+!!! tip "Plain-English Explanation"
+    **What it actually represents.** Compare a draped sheet of smooth silk against a slightly crumpled sheet of aluminum foil shaped into the same hills and valleys. From across the room, point heights on the silk and the foil look nearly identical. Put a tiny marble on the surface to measure its local slope (exact automatic differentiation, $J_{\text{AD}}$), however, and the foil's microscopic creases throw the marble off in erratic directions, whereas laying a 1 km or 10 km ruler across the foil (finite differences, $J_{\text{FD}}$) averages out the crinkles. Measuring how much $J_{\text{AD}}$ disagrees with $J_{\text{FD}}$, and how far each point sticks out above or below a small ring of neighbors, distinguishes truly smooth surfaces from microscopically wrinkled or aliased ones.
+
+    **Why it is useful to look at.** Hybrid hash-grid encoders (such as `nerf-earth` and `nerf-earth-hashgrid-depth4`), piecewise-linear ReLU/RFF MLPs, and aggressively high-frequency SIRENs can achieve strong point-wise regression $R^2$ while hiding grid-boundary kinks, hash-voxel creases, or sub-kilometer ringing. Those hidden creases corrupt spatial derivatives needed for differentiable physical models and inverse problems (the exact hybrid neural field pathology diagnosed by Chetan et al., CVPR 2025) and cause severe micro-scale aliasing when rasterized at arbitrary grid spacings (mirroring the multi-scale aliasing problems tackled by Zip-NeRF, 2023; Mip-Splatting, 2024; and Analytic-Splatting, 2024).
+
+### Mathematical Definition
+
+- **Autodiff vs. finite-difference Jacobian discrepancy (`ad_fd_jacobian_discrepancy`, PyTorch-only).** Across a list of geodesic step scales $\epsilon \in \text{eps\_km\_list}$ (default `(0.1, 1.0, 10.0)` km), computes the median relative Frobenius discrepancy between the exact PyTorch autograd tangent Jacobian $J_{\text{AD}}(x)$ and the central geodesic finite-difference Jacobian $J_{\text{FD}}^{(\epsilon)}(x)$:
+
+  $$\delta(\epsilon) = \operatorname{median}_{x} \frac{\left\|J_{\text{AD}}(x) - J_{\text{FD}}^{(\epsilon)}(x)\right\|_F}{\max\left(\left\|J_{\text{AD}}(x)\right\|_F,\, \varepsilon_{\text{num}}\right)}.$$
+
+  Returns `discrepancy_by_eps_km` (mapping each $\epsilon$ to $\delta(\epsilon)$) and `mean_discrepancy` (average across tested scales).
+  For a $C^2$-smooth encoder (such as `satclip` or `spherical-harmonics`), $\delta(\epsilon) \to 0$ cleanly as $\epsilon \to 0$. For hash-grid or ReLU encoders whose piecewise derivatives jump across cell boundaries, $\delta(\epsilon)$ stays elevated even at fine $\epsilon$.
+
+- **Multiscale geodesic roughness and discrete spherical Laplacian (`multiscale_roughness`, black-box).** Around each query point $x$, samples $M = \text{n\_ring}$ (default `6`) points evenly spaced around a geodesic circle of radius $r = \text{radius\_km}$ (bearings $\theta_j = 2\pi j / M$) and computes the ring average:
+
+  $$\bar{f}_r(x) = \frac{1}{M} \sum_{j=0}^{M-1} f\!\left(\exp_x(r\,\hat{u}_{\theta_j})\right).$$
+
+  Because Taylor expansion on $S^2$ gives $\bar{f}_r(x) - f(x) = \frac{r^2}{4}\Delta_{S^2} f(x) + O(r^4)$, `multiscale_roughness` derives three scale-specific diagnostics:
+
+  1. **Local roughness ratio (`local_roughness_ratio`):** median normalized deviation from the ring mean,
+
+     $$\rho_r(x) = \frac{\left\|f(x) - \bar{f}_r(x)\right\|_2}{\max\left(\|f(x)\|_2,\, \varepsilon_{\text{num}}\right)}.$$
+
+  2. **Discrete spherical Laplacian magnitude (`laplacian_norm_median`):** median norm of $\Delta_r f(x) = \frac{4}{r^2}\big(\bar{f}_r(x) - f(x)\big)$.
+  3. **Curvature-to-gradient ratio (`curvature_to_gradient_ratio`):** median ratio comparing local second-order curvature against first-order slope magnitude at the same scale $r$,
+
+     $$\gamma_r(x) = \frac{\left\|\Delta_r f(x)\right\|_2}{\max\left(\|J_{\text{FD}}^{(r)}(x)\|_F,\, \varepsilon_{\text{num}}\right)}.$$
+
+  High $\rho_r$ or $\gamma_r$ at small $r$ flags micro-scale jitter or un-bandlimited aliasing where curvature dominates smooth trends.
+
+### Example
+
+```python
+from neuralftw.analysis.geometry import (
+    ad_fd_jacobian_discrepancy,
+    multiscale_roughness,
+)
+from neuralftw.analysis.variogram import sample_sphere_points
+from neuralftw.models import get_model
+
+encoder = get_model('satclip', device='cpu')
+lon, lat = sample_sphere_points(n=128, seed=0)
+
+# Black-box roughness & discrete Laplacian at 10 km
+rough = multiscale_roughness(encoder, lon, lat, radius_km=10.0, n_ring=6)
+print(
+    f'roughness={rough["local_roughness_ratio"]:.5f}, '
+    f'laplacian={rough["laplacian_norm_median"]:.5f}, '
+    f'curv/grad={rough["curvature_to_gradient_ratio"]:.4f}'
+)
+
+# PyTorch-only AD vs. FD derivative fidelity check across scales
+ad_fd = ad_fd_jacobian_discrepancy(encoder, lon, lat, eps_km_list=(0.1, 1.0, 10.0))
+print(f'AD-FD discrepancy={ad_fd["discrepancy_by_eps_km"]}')
+```
+
+---
+
+## 5. Eigenspectrum Decay (α-ReQ), Entropy Effective Rank (RankMe), Weight Stable Rank, and Hyperspherical Uniformity
+
+Implemented in [`src/neuralftw/analysis/spectral.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/spectral.py): `alpha_req`, `effective_rank`, `weight_stable_rank`, and `hyperspherical_uniformity`.
+
+!!! tip "Plain-English Explanation"
+    **What it actually represents.** Imagine buying a box of 256 colored crayons and checking how an artist actually uses them, plus looking at how evenly stars fill the night sky.
+    **RankMe (`effective_rank`)** counts how many crayons out of 256 carry meaningful color (using information entropy, so it pays attention to subtle secondary dimensions that Participation Ratio can overlook).
+    **$\alpha$-ReQ (`alpha_req`)** measures the *steepness* of the drop-off from the most-used crayon to the least-used crayon: if the slope is way too steep ($\alpha \gg 2$), the encoder suffers dimensional collapse and only uses two or three crayons; if the slope is too flat ($\alpha < 1$), every channel looks like noisy static that memorizes without generalizing; healthy representations sit in a Goldilocks band around $\alpha \approx 1\text{–}2$.
+    **Weight Stable Rank (`weight_stable_rank`)** opens the hood of a PyTorch MLP to check whether its internal weight matrices collapsed into narrow low-rank pipes during training.
+    **Hyperspherical Uniformity (`hyperspherical_uniformity`)** checks whether normalized embeddings spread evenly across the unit hypersphere like well-spaced stars instead of bunching into a single narrow cone.
+
+    **Why it is useful to look at.** As shown in [Implicit Spatial Resolution](implicit-resolution.md#dimensionality-patterns), encoders can exhibit severe dimensional collapse (`csp-inat` has `PR = 1.16` inside a 256-d vector) or extreme local-vs-global mismatch (`gair` has `PR = 3.23` yet `TwoNN = 42.47`). These four label-free representation metrics diagnose *why* an encoder underperforms or overfits before touching a single CoordBench label: distinguishing collapsed representations (Agrawal et al., 2022; Garrido et al., 2023), internal weight-matrix rank bottlenecks that drive spectral bias in INRs (McGinnis et al., ICML 2026), and contrastive representation collapse onto a narrow hyperspherical cone (Wang & Isola, 2020).
+
+### Mathematical Definition
+
+Given an embedding matrix $Z \in \mathbb{R}^{N \times D}$ (converted to float64 and column-centered to $\tilde{Z} = Z - \bar{Z}$), let $\lambda_1 \ge \lambda_2 \ge \dots \ge \lambda_r > 0$ be the positive eigenvalues of the sample covariance matrix $\Sigma = \frac{1}{N - 1}\tilde{Z}^\top \tilde{Z}$ (or correlation matrix when `standardize=True` in `effective_rank`):
+
+- **$\alpha$-ReQ eigenspectrum power-law decay (`alpha_req`, Agrawal et al., 2022).** Fits a power law $\lambda_k \propto k^{-\alpha}$ over rank indices $k \in [\text{min\_rank}, \text{max\_rank}]$ via OLS in log-log space (returning `NaN` if fewer than 2 positive eigenvalues exist):
+
+  $$\ln \lambda_k \approx c - \alpha \ln k.$$
+
+  Values near $\alpha \in [1, 2]$ typically signal balanced multiscale variance; very large $\alpha$ flags rapid spectral collapse, while $\alpha < 1$ signals flat, noise-like spectra.
+
+- **Entropy effective rank (`effective_rank`, Roy & Vetterli, 2007; RankMe, Garrido et al., 2023; Hyung et al., 2024).** Exponential of the Shannon entropy of the normalized eigenvalue distribution $p_i = \lambda_i / \sum_{j=1}^r \lambda_j$ (returning `NaN` if degenerate):
+
+  $$\operatorname{eRank}(\Sigma) = \exp\!\left(-\sum_{i=1}^{r} p_i \ln p_i\right) \in [1, r].$$
+
+  Unlike linear Participation Ratio $\text{PR} = (\sum \lambda_i)^2 / \sum \lambda_i^2$, `effective_rank` smoothly weights the entire tail of positive eigenvalues and always satisfies $\text{PR} \le \operatorname{eRank}(\Sigma) \le r$.
+
+- **Weight stable rank (`weight_stable_rank`, PyTorch-only, McGinnis et al., ICML 2026).** For every 2D parameter tensor $W \in \mathbb{R}^{m \times n}$ in `module.named_parameters()`, computes the ratio of squared Frobenius norm to squared spectral norm:
+
+  $$\operatorname{srank}(W) = \frac{\|W\|_F^2}{\|W\|_2^2} = \frac{\sum_i \sigma_i(W)^2}{\sigma_1(W)^2} \in [1, \min(m, n)].$$
+
+  Returns `mean_stable_rank`, `min_stable_rank`, `max_stable_rank`, `n_weight_matrices`, and `per_layer` (`dict[str, float]`). When `n_weight_matrices == 0` (e.g., parameter-free analytic baselines like `xyz` or `sh40`), summary fields are `NaN`.
+
+- **Hyperspherical uniformity (`hyperspherical_uniformity`, Wang & Isola, 2020).** L2-normalizes embeddings to $\hat{z}_i = f(x_i) / \|f(x_i)\|_2 \in \mathbb{S}^{D-1}$ (subsampling deterministically up to `max_samples=2048` for $O(N^2)$ safety) and evaluates the log-average Gaussian potential at temperature $t$ (default `t=2.0`):
+
+  $$\mathcal{L}_{\text{unif}}(Z; t) = \ln\!\left(\frac{1}{N(N-1)} \sum_{i \ne j} \exp\!\left(-t \left\|\hat{z}_i - \hat{z}_j\right\|_2^2\right)\right).$$
+
+  More negative values indicate more uniform coverage of the unit hypersphere; values approaching `0` indicate severe representation collapse into a tight directional cluster.
+
+### Example
+
+```python
+from neuralftw.analysis.spectral import (
+    alpha_req,
+    effective_rank,
+    hyperspherical_uniformity,
+    weight_stable_rank,
+)
+from neuralftw.analysis.variogram import sample_sphere_points
+from neuralftw.models import get_model
+
+encoder = get_model('satclip', device='cpu')
+lon, lat = sample_sphere_points(n=1024, seed=0)
+emb = encoder.encode(lon, lat)
+
+print(
+    f'alpha_req={alpha_req(emb):.2f}, '
+    f'RankMe={effective_rank(emb):.2f}, '
+    f'uniformity={hyperspherical_uniformity(emb):.3f}'
+)
+
+wsr = weight_stable_rank(encoder)
+print(
+    f'weight_stable_rank mean={wsr["mean_stable_rank"]:.2f} '
+    f'across {wsr["n_weight_matrices"]} 2D layers'
+)
+```
+
+---
+
+## 6. Spatial Locality, Far-Field Sidelobes, and Hash / Periodic Collisions
+
+Implemented in [`src/neuralftw/analysis/spectral.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/spectral.py): `spatial_locality_metrics` and `analyze_spectral_and_locality`.
+
+!!! tip "Plain-English Explanation"
+    **What it actually represents.** Think of the difference between a **clean local spotlight** and a **hall of mirrors**. In a clean spatial representation, nearby towns produce similar embeddings and places thousands of kilometers apart look distinct. In encoders built from global sine/cosine waves (RFF, NeRF positional encoding) or modulo hash tables (Instant-NGP / `nerf-earth`), however, waves can line back up in phase half a planet away or two distant cells can collide in the same hash bucket, creating **doppelgänger locations** (*far-field sidelobes*) whose embeddings are eerily similar despite being oceans apart.
+
+    **Why it is useful to look at.** Random-split probing (`0°` CV) often masks far-field collisions because training samples populate both colliding regions. Under **spatial block-CV** (`10°–40°`) or cross-region generalization, periodic sidelobes and hash collisions cause phantom predictions: a linear probe fitted to temperate forests in Europe accidentally fires on an unrelated region that shares a periodic phase or hash entry (the locality failure mode targeted by NeuRBF, 2023; FLAIR, 2026; and MLP-Splatting, 2026). Note an important nuance for *semantically pretrained* encoders (such as SatCLIP or Climplicit): genuinely similar climates or biomes on different continents (e.g., Mediterranean coasts) can legitimately share similar embeddings, so reading `far_neighbor_rate` alongside `distance_spearman_local` and `local_to_global_kernel_ratio` distinguishes intentional semantic analogs from pathological periodic/hash aliasing.
+
+### Mathematical Definition
+
+Given coordinates `(lon, lat)` and embeddings $Z \in \mathbb{R}^{N \times D}$, let $\hat{z}_i = z_i / \|z_i\|_2$ be L2-normalized embeddings, $K(x_i, x_j) = \hat{z}_i^\top \hat{z}_j$ be their pairwise cosine similarity kernel, and $d_{\text{geo}}(x_i, x_j)$ be their great-circle Haversine distance in kilometers.
+For distance thresholds $d_{\text{local}}$ (default `500.0` km) and $d_{\text{far}}$ (default `2000.0` km), `spatial_locality_metrics` computes:
+
+- **Far-field sidelobe tail (`far_field_sidelobe_p99`, `far_field_sidelobe_max`):** 99th percentile and maximum of $K(x_i, x_j)$ over sampled distant pairs with $d_{\text{geo}}(x_i, x_j) > d_{\text{far}}$. High positive sidelobes indicate strong periodic phase recurrences or hash collisions (Instant-NGP, 2022).
+- **Embedding $k$-NN geographic purity (`knn_geo_purity`) and far-neighbor collision rate (`far_neighbor_rate`):** letting $\mathcal{N}_k(i)$ be point $i$'s top-$k$ nearest neighbors in embedding space (excluding $i$),
+
+  $$\text{Purity}_k = \frac{1}{N k} \sum_{i=1}^{N} \sum_{j \in \mathcal{N}_k(i)} \mathbf{1}\!\left[d_{\text{geo}}(x_i, x_j) \le d_{\text{local}}\right], \qquad \text{FarRate}_k = \frac{1}{N k} \sum_{i=1}^{N} \sum_{j \in \mathcal{N}_k(i)} \mathbf{1}\!\left[d_{\text{geo}}(x_i, x_j) > d_{\text{far}}\right].$$
+
+- **Distance-preservation rank correlations (`distance_spearman_local`, `distance_spearman_global`):** Spearman rank correlation $\rho$ between geodesic distance $d_{\text{geo}}(x_i, x_j)$ and Euclidean embedding distance $\|z_i - z_j\|_2$ restricted to local-to-regional pairs ($d_{\text{geo}} \le d_{\text{far}}$) and across all sampled pairs (up to `max_pairs=4096`).
+- **Local-to-global kernel ratio (`local_to_global_kernel_ratio`):** signal-to-sidelobe contrast comparing average local cosine affinity against average far-field magnitude:
+
+  $$R_{\text{loc/glob}} = \frac{\mathbb{E}\!\left[K(x_i, x_j) \mid d_{\text{geo}}(x_i, x_j) \le d_{\text{local}}\right]}{\mathbb{E}\!\left[\left|K(x_i, x_j)\right| \mid d_{\text{geo}}(x_i, x_j) > d_{\text{far}}\right]}.$$
+
+`analyze_spectral_and_locality` wraps `spherical_harmonic_power_spectrum` (scalar summaries), `alpha_req`, `effective_rank`, `hyperspherical_uniformity`, `weight_stable_rank` summary (for `torch.nn.Module` encoders), and `spatial_locality_metrics` into a single flat dictionary.
+
+### Example
+
+```python
+from neuralftw.analysis.spectral import (
+    analyze_spectral_and_locality,
+    spatial_locality_metrics,
+)
+from neuralftw.analysis.variogram import sample_sphere_points
+from neuralftw.models import get_model
+
+encoder = get_model('satclip', device='cpu')
+lon, lat = sample_sphere_points(n=512, seed=0)
+emb = encoder.encode(lon, lat)
+
+loc = spatial_locality_metrics(lon, lat, emb, k=10, local_km=500.0, far_km=2000.0)
+print(
+    f'sidelobe_p99={loc["far_field_sidelobe_p99"]:.3f}, '
+    f'knn_purity={loc["knn_geo_purity"]:.3f}, '
+    f'far_rate={loc["far_neighbor_rate"]:.3f}, '
+    f'loc/glob={loc["local_to_global_kernel_ratio"]:.2f}'
+)
+
+# Combined spectral, rank, uniformity, and locality diagnostic bundle
+bundle = analyze_spectral_and_locality(encoder, lmax=32, n_points=512, seed=0)
+print(f'l_95={bundle["l_95"]}, RankMe={bundle["effective_rank"]:.2f}')
+```
+
+---
+
+## 7. Rate-Resolution Efficiency, ONNX Quantization Fidelity, and 1D Geodesic Spline Density
+
+Implemented in [`src/neuralftw/analysis/codec.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/codec.py): `linear_cka`, `embedding_quantization_drift`, `analyze_quantization_drift`, `rate_resolution_metrics`, and `geodesic_spline_density`.
+
+!!! tip "Plain-English Explanation"
+    **What it actually represents.** This family views a location encoder through three complementary lenses: **JPEG file size vs. sharpness**, **lossless-vs-compressed geometry preservation**, and **origami crease density**.
+    **Rate-Resolution Efficiency (`rate_resolution_metrics`)** treats the checkpoint as a compressed codec of Earth and asks how many bits on disk it spends for every spherical-harmonic degree of freedom or every resolved spatial patch.
+    **ONNX Quantization Fidelity (`linear_cka`, `embedding_quantization_drift`, `analyze_quantization_drift`)** checks whether shrinking a model from FP32 to FP16, INT8, or INT4 keeps the global structure (`linear_cka`), worst-case tail points (`cosine_p05`), and nearest-neighbor rankings (`knn_overlap_at_k`) intact.
+    **1D Geodesic Spline Density (`geodesic_spline_density`)** walks straight along great-circle cross-sections of the globe and counts how many "origami creases" per 1,000 km the network folds into the landscape (exact ReLU activation flips for piecewise-linear PyTorch networks, plus output turning points and total variation for any smooth or black-box model).
+
+    **Why it is useful to look at.** As Kim & Fridovich-Keil (NeurIPS 2025) showed in *Grids Often Outperform INRs at Compressing Dense Signals*, disk footprint is essential when judging pure MLPs against explicit grids or multi-gigabyte hash tables (`nerf-earth` is `4,306 MiB` vs. `6.26 MiB` for `satclip-vit16-l40`), motivating INR compression work like TINC (2023) and MoRIC (2025). On quantized ONNX exports (see [Formats & ONNX Quantization](../models/quantization.md)), mean cosine similarity alone can look reassuring (`0.97`) while worst-case 5th-percentile drift (`cosine_p05`) or scrambled neighbors (`knn_overlap_at_k`) silently hurt k-NN retrieval and regional extrapolation. Finally, 1D geodesic spline density brings SplineCam's (Humayun et al., CVPR 2023 Highlight) partition-complexity lens to Earth-scale encoders, distinguishing densely partitioned ReLU/hash fields from low-crease smooth networks.
+
+### Mathematical Definition
+
+- **Linear Centered Kernel Alignment (`linear_cka`, Kornblith et al., 2019).** Given two float64 embedding matrices $X, Y \in \mathbb{R}^{N \times D}$ with column-centered versions $X_c, Y_c$:
+
+  $$\operatorname{CKA}_{\text{lin}}(X, Y) = \frac{\left\|Y_c^\top X_c\right\|_F^2}{\left\|X_c^\top X_c\right\|_F \left\|Y_c^\top Y_c\right\|_F} \in [0, 1].$$
+
+  Invariant to orthogonal rotations and isotropic scaling; returns `NaN` if either matrix has zero variance.
+
+- **Quantization drift (`embedding_quantization_drift`, `analyze_quantization_drift`).** Given reference embeddings $R = \{r_i\}_{i=1}^N$ (typically `fp32`) and quantized embeddings $Q = \{q_i\}_{i=1}^N$ evaluated at the same coordinates, computes:
+  - `cosine_mean` and `cosine_p05` (mean and 5th percentile of $\frac{r_i^\top q_i}{\|r_i\|_2 \|q_i\|_2}$),
+  - `relative_l2_error`: $\frac{\frac{1}{N}\sum_i \|q_i - r_i\|_2}{\max\left(\frac{1}{N}\sum_i \|r_i\|_2,\, \varepsilon\right)}$,
+  - `linear_cka`: $\operatorname{CKA}_{\text{lin}}(R, Q)$,
+  - `knn_overlap_at_k`: mean fraction of top-$k$ Euclidean neighbors shared between $R$ and $Q$.
+
+  `analyze_quantization_drift` runs this across ONNX precisions from `ONNX_PRESET_PRECISIONS[model_name]` (measuring `.onnx` plus any companion `.onnx.data` external tensor sidecar) and adds `ref_disk_mib`, `disk_mib`, and `compression_ratio = ref_disk_mib / disk_mib`.
+
+- **Rate-resolution efficiency (`rate_resolution_metrics`).** Converting checkpoint size `disk_mib` to total bits $B = \text{disk\_mib} \times 1024^2 \times 8$:
+
+  $$\text{bits\_per\_harmonic\_dof} = \frac{B}{(\ell_{95} + 1)^2}, \qquad \text{bits\_per\_resolved\_cell} = \frac{B}{4\pi R^2 / (\pi h_{1/2}^2)} = \frac{B\,h_{1/2}^2}{4 R^2}, \qquad \text{score\_per\_mib} = \frac{S}{\text{disk\_mib}}.$$
+
+  Here $(\ell_{95} + 1)^2$ is the exact number of real spherical-harmonic basis functions up to degree $\ell_{95}$, and $4\pi R^2 / (\pi h_{1/2}^2)$ counts non-overlapping disks of radius `half_sill_km` tiling Earth's surface. Any omitted input (`None` or non-positive resolution) yields `None` for the corresponding metric.
+
+- **1D geodesic spline density (`geodesic_spline_density`, SplineCam 1D slice, Humayun et al., 2023).** Samples `n_transects` (default `8`) random great-circle arcs of length $L_{\text{arc}}$ (`arc_km=2000.0`) at `steps_per_transect` (`256`) uniformly spaced points $x_0, \dots, x_{M-1}$:
+  - **Piecewise-linear activation transitions (PyTorch CPWL models):** registers forward hooks on `nn.ReLU`, `nn.LeakyReLU`, and `nn.PReLU` modules (`n_cpwl_modules`), records the concatenated binary sign code $\mathbf{s}(x_t) = \mathbf{1}[a(x_t) > 0]$, and counts adjacent sign-pattern changes normalized per $1{,}000\text{ km}$ (`relu_transitions_per_1000km`, or `None` when `n_cpwl_modules == 0`).
+  - **Black-box output turning-point density (`turning_points_per_1000km`):** works on *every* encoder (SIREN, GELU, hash-grid, ONNX) by counting slope sign reversals $\operatorname{sign}(\Delta f_d(x_t)) \ne \operatorname{sign}(\Delta f_d(x_{t-1}))$ averaged across active channels and normalized per $1{,}000\text{ km}$.
+  - **Geodesic total variation (`total_variation_per_1000km`):** mean embedding path length per $1{,}000\text{ km}$,
+
+    $$\operatorname{TV}_{1000\text{km}} = \frac{1000}{L_{\text{arc}}} \sum_{t=0}^{M-2} \left\|f(x_{t+1}) - f(x_t)\right\|_2.$$
+
+### Example
+
+```python
+from neuralftw.analysis.codec import (
+    analyze_quantization_drift,
+    geodesic_spline_density,
+    rate_resolution_metrics,
+)
+from neuralftw.models import get_model
+
+encoder = get_model('geoclip', device='cpu')
+
+# 1D geodesic spline / turning-point complexity along random great circles
+spline = geodesic_spline_density(
+    encoder, n_transects=8, steps_per_transect=256, arc_km=2000.0, seed=0
+)
+print(
+    f'CPWL modules={spline["n_cpwl_modules"]}, '
+    f'ReLU transitions/1000km={spline["relu_transitions_per_1000km"]}, '
+    f'turning pts/1000km={spline["turning_points_per_1000km"]:.1f}, '
+    f'TV/1000km={spline["total_variation_per_1000km"]:.2f}'
+)
+
+# Rate-resolution efficiency from disk footprint + l_95 + half-sill distance
+rate = rate_resolution_metrics(
+    disk_mib=36.20, l_95=31, half_sill_km=138.8, downstream_score=0.61
+)
+print(
+    f'bits/SH DoF={rate["bits_per_harmonic_dof"]:.0f}, '
+    f'bits/cell={rate["bits_per_resolved_cell"]:.0f}, '
+    f'score/MiB={rate["score_per_mib"]:.4f}'
+)
+
+# ONNX FP32 vs. FP16 / INT8 / INT4 quantization geometry drift
+drift_rows = analyze_quantization_drift('satclip-vit16-l40', n_points=512, k=10)
+for row in drift_rows:
+    print(
+        f'{row["precision"]}: {row["compression_ratio"]:.2f}x, '
+        f'CKA={row["linear_cka"]:.5f}, '
+        f'cos_p05={row["cosine_p05"]:.5f}, '
+        f'kNN@10={row["knn_overlap_at_k"]:.3f}'
+    )
+```
+
+---
+
+## Lightweight MPS Sanity Check
+
+!!! note "Pending MPS Verification Run"
+    The table below reserves space for a lightweight Apple Silicon (`mps`) verification sweep across representative architectures (analytic spherical baselines, spherical-harmonic SIREN, multi-scale RFF+ReLU, and hybrid hash-grid encoders) and will be populated once the full `neuralftw.analysis` integration run completes.
+
+| Model | Architecture | Local Lipschitz (med / km) | Anisotropy (med) | Seam Jump | Polar Mag | $\ell_{95}$ | $\alpha$-ReQ | RankMe | Far-Field $p_{99}$ | Turning Pts / 1,000 km |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `xyz` | Analytic 3D unit vector | — | — | — | — | — | — | — | — | — |
+| `sh40` | Analytic SH ($L=40$) | — | — | — | — | — | — | — | — | — |
+| `satclip` | SH + SIREN | — | — | — | — | — | — | — | — | — |
+| `geoclip` | Multi-scale RFF + ReLU | — | — | — | — | — | — | — | — | — |
+| `nerf-earth-hashgrid-depth4` | Spherical Hash Grid + SIREN | — | — | — | — | — | — | — | — | — |
+
+---
+
+## References
+
+- **Agrawal et al. (NeurIPS 2022).** Kumar Krishna Agrawal, Arnab Kumar Mondal, Arna Ghosh, and Blake Richards. *$\alpha$-ReQ: Assessing Representation Quality in Self-Supervised Learning by Measuring Eigenspectrum Decay*. Advances in Neural Information Processing Systems (NeurIPS), 2022.
+- **Analytic-Splatting (ECCV 2024 Oral).** Zhihao Liang, Qi Zhang, Wenbo Hu, Ying Feng, Lei Zhu, and Kui Jia. *Analytic-Splatting: Anti-Aliased 3D Gaussian Splatting via Analytic Integration*. European Conference on Computer Vision (ECCV), 2024.
+- **BACON (CVPR 2022).** David B. Lindell, Dave Van Veen, Jeong Joon Park, and Gordon Wetzstein. *BACON: Band-limited Coordinate Networks for Multiscale Scene Representation*. IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), 2022.
+- **Chetan et al. (CVPR 2025).** Aditya Chetan, Guandao Yang, Zichen Wang, Steve Marschner, and Bharath Hariharan. *Accurate Differential Operators for Hybrid Neural Fields*. IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), 2025.
+- **FINER (CVPR 2024).** Zhen Liu, Hao Zhu, Qi Zhang, Jingde Fu, Weibing Deng, Zhan Ma, Yanwen Guo, and Xun Cao. *FINER: Flexible Spectral-bias Tuning in Implicit NEural Representation by Variable-periodic Activation Functions*. IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), 2024.
+- **FLAIR (CVPR 2026 Findings).** Sukhun Ko, Seokhyun Youn, Dahyeon Kye, Kyle Min, Chanho Eom, and Jihyong Oh. *FLAIR: Frequency- and Locality-Aware Implicit Neural Representations*. CVPR Findings, 2026 (`arXiv:2508.13544`).
+- **Garrido et al. (ICML 2023).** Quentin Garrido, Randall Balestriero, Laurent Najman, and Yann LeCun. *RankMe: Assessing the Downstream Performance of Pretrained Self-Supervised Representations by Their Rank*. International Conference on Machine Learning (ICML), 2023.
+- **Hyung et al. (NeurIPS 2024).** Junha Hyung, Susung Hong, Sungwon Hwang, Jaeseong Lee, Jaegul Choo, and Jin-Hwa Kim. *Effective Rank Analysis and Regularization for Enhanced 3D Gaussian Splatting*. Advances in Neural Information Processing Systems (NeurIPS), 2024.
+- **Instant-NGP (SIGGRAPH 2022).** Thomas Müller, Alex Evans, Christoph Schied, and Alexander Keller. *Instant Neural Graphics Primitives with a Multiresolution Hash Encoding*. ACM Transactions on Graphics (SIGGRAPH), 2022.
+- **Kim & Fridovich-Keil (NeurIPS 2025).** Namhoon Kim and Sara Fridovich-Keil. *Grids Often Outperform Implicit Neural Representations at Compressing Dense Signals*. Advances in Neural Information Processing Systems (NeurIPS), 2025.
+- **Kornblith et al. (ICML 2019).** Simon Kornblith, Mohammad Norouzi, Honglak Lee, and Geoffrey Hinton. *Similarity of Neural Network Representations Revisited*. International Conference on Machine Learning (ICML), 2019.
+- **McGinnis et al. (ICLR 2026).** Julian McGinnis, Suprosanna Shit, Florian A. Hölzl, Paul Friedrich, Paul Büschl, Vasiliki Sideri-Lampretsa, Mark Mühlau, Philippe Cattin, Bjoern Menze, Daniel Rueckert, and Benedikt Wiestler. *Beyond Uniformity: Regularizing Implicit Neural Representations through a Lipschitz Lens*. International Conference on Learning Representations (ICLR), 2026.
+- **McGinnis et al. (ICML 2026).** Julian McGinnis, Florian Hölzl, Suprosanna Shit, Florentin Bieder, Paul Friedrich, Mark Mühlau, Björn Menze, Daniel Rueckert, and Benedikt Wiestler. *Optimizing Rank for High-Fidelity Implicit Neural Representations*. International Conference on Machine Learning (ICML), 2026 (`arXiv:2512.14366`).
+- **Mip-Splatting (CVPR 2024).** Zehao Yu, Anpei Chen, Binbin Huang, Torsten Sattler, and Andreas Geiger. *Mip-Splatting: Alias-free 3D Gaussian Splatting*. IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), 2024.
+- **MLP-Splatting (ECCV 2026).** Shinjeong Kim, Yuzhou Cheng, Xin Kong, Paul H. J. Kelly, and Andrew J. Davison. *MLP-Splatting: Object-Centric Neural Fields*. European Conference on Computer Vision (ECCV), 2026 (`arXiv:2606.03877`).
+- **MoRIC (NeurIPS 2025).** Gen Li, Haotian Wu, and Deniz Gündüz. *MoRIC: Modular Region-Based Implicit Codec*. Advances in Neural Information Processing Systems (NeurIPS), 2025.
+- **NeST-Splatting (ICCV 2025).** Xin Zhang, An-Pei Chen, Jincheng Xiong, Pinxuan Dai, Yu-Jun Shen, and Wei-Wei Xu. *Neural Shell Texture Splatting: More Details and Fewer Primitives*. IEEE/CVF International Conference on Computer Vision (ICCV), 2025.
+- **NeuRBF (ICCV 2023 Oral).** Zhang Chen, Zhong Li, Liangchen Song, Lele Chen, Jingyi Yu, Junsong Yuan, and Yi Xu. *NeuRBF: A Neural Fields Representation with Adaptive Radial Basis Functions*. IEEE/CVF International Conference on Computer Vision (ICCV), 2023.
+- **Roy & Vetterli (EUSIPCO 2007).** Olivier Roy and Martin Vetterli. *The Effective Rank: A Measure of Effective Dimensionality*. European Signal Processing Conference (EUSIPCO), 2007.
+- **Rußwurm et al. (ICLR 2024 Spotlight).** Marc Rußwurm, Konstantin Klemmer, Esther Rolf, Robin Zbinden, and Devis Tuia. *Geographic Location Encoding with Spherical Harmonics and Sinusoidal Representation Networks*. International Conference on Learning Representations (ICLR), 2024.
+- **Shi et al. (CVPR 2024).** Kexuan Shi, Xingyu Zhou, and Shuhang Gu. *Improved Implicit Neural Representation with Fourier Reparameterized Training*. IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), 2024.
+- **Spectral-GS (SIGGRAPH Asia 2025).** Letian Huang, Jie Guo, Jialin Dan, Ruoyu Fu, Shujie Wang, Yuanqi Li, and Yanwen Guo. *Spectral-GS: Taming 3D Gaussian Splatting with Spectral Entropy*. ACM Transactions on Graphics (SIGGRAPH Asia), 2025.
+- **SplineCam (CVPR 2023 Highlight).** Ahmed Imtiaz Humayun, Randall Balestriero, Guha Balakrishnan, and Richard G. Baraniuk. *SplineCam: Exact Visualization and Characterization of Deep Network Geometry and Decision Boundaries*. IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), 2023.
+- **TINC (CVPR 2023).** Runzhao Yang, Tingxiong Xiao, Yuxiao Cheng, Jinli Suo, and Qionghai Dai. *TINC: Tree-structured Implicit Neural Compression*. IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), 2023.
+- **Wang & Isola (ICML 2020).** Tongzhou Wang and Phillip Isola. *Understanding Contrastive Representation Learning through Alignment and Uniformity on the Hypersphere*. International Conference on Machine Learning (ICML), 2020.
+- **WIRE (CVPR 2023).** Vishwanath Saragadam, Daniel LeJeune, Jasper Tan, Guha Balakrishnan, Ashok Veeraraghavan, and Richard G. Baraniuk. *WIRE: Wavelet Implicit Neural Representations*. IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), 2023.
+- **Zip-NeRF (ICCV 2023).** Jonathan T. Barron, Ben Mildenhall, Dor Verbin, Pratul P. Srinivasan, and Peter Hedman. *Zip-NeRF: Anti-Aliased Grid-Based Neural Radiance Fields*. IEEE/CVF International Conference on Computer Vision (ICCV), 2023.
