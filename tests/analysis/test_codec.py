@@ -5,7 +5,7 @@ import math
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -254,15 +254,22 @@ class TestLinearCKA:
         x = rng.standard_normal((40, 8))
         q, _ = np.linalg.qr(rng.standard_normal((8, 8)))
 
-        # Identity, rotation, isotropic scaling, and translation invariance (N >= D).
+        # Identity, rotation, isotropic scaling (including extreme scales), and translation.
         assert linear_cka(x, x) == pytest.approx(1.0, abs=1e-12)
         assert linear_cka(x, 7.5 * (x @ q) + 100.0) == pytest.approx(1.0, abs=1e-12)
+        assert linear_cka(x * 1e160, x * 1e160) == pytest.approx(1.0, abs=1e-12)
+        assert linear_cka(x * 1e-200, x * 1e-200) == pytest.approx(1.0, abs=1e-12)
 
-        # Different embedding widths (D_x != D_y) and wide N < D branch for both inputs.
+        # Different embedding widths: N < min(D_x, D_y) fast Gram path and mixed wide/tall.
         x_wide = np.hstack([x[:6], np.zeros((6, 12))])  # (6, 20), N < D
         y_wide = np.hstack([x[:6] @ q, np.zeros((6, 4))])  # (6, 12), N < D
         assert linear_cka(x_wide, y_wide) == pytest.approx(1.0, abs=1e-12)
-        assert linear_cka(x[:6], y_wide) == pytest.approx(1.0, abs=1e-12)
+        assert linear_cka(x[:6, :4], y_wide) == pytest.approx(
+            linear_cka(x[:6, :4], x[:6]), abs=1e-12
+        )
+        assert linear_cka(x_wide, x[:6, :4]) == pytest.approx(
+            linear_cka(x[:6], x[:6, :4]), abs=1e-12
+        )
 
         # Orthogonal centered matrices yield exact 0.0.
         a = np.array([[-1.0], [-1.0], [1.0], [1.0]])
@@ -306,6 +313,12 @@ class TestLinearCKA:
             linear_cka(np.ones((4, 0)), x)
         with pytest.raises(ValueError, match='same number of samples'):
             linear_cka(np.ones((4, 2)), np.ones((5, 2)))
+        with pytest.raises(ValueError, match='finite values'):
+            linear_cka(np.array([[1.0, float('nan')], [2.0, 3.0]]), np.ones((2, 2)))
+        with pytest.raises(ValueError, match='real numeric'):
+            linear_cka(cast(Any, np.ones((4, 2), dtype=np.bool_)), x)
+        with pytest.raises(ValueError, match='real numeric'):
+            linear_cka(torch.ones((4, 2), dtype=torch.bool), x)
 
 
 class TestEmbeddingQuantizationDrift:
@@ -320,12 +333,30 @@ class TestEmbeddingQuantizationDrift:
         assert identical['linear_cka'] == pytest.approx(1.0, abs=1e-12)
         assert identical['knn_overlap_at_k'] == pytest.approx(1.0, abs=1e-12)
 
-        # Positive scaling preserves cosine, CKA, and kNN while relative_l2_error == 1.
+        # Positive scaling preserves cosine, CKA, and kNN while relative_l2_error == 1,
+        # even at tiny scales below 1e-12.
         scaled = embedding_quantization_drift(ref, 2.0 * ref, k=5)
         assert scaled['cosine_mean'] == pytest.approx(1.0, abs=1e-12)
         assert scaled['relative_l2_error'] == pytest.approx(1.0, abs=1e-12)
         assert scaled['linear_cka'] == pytest.approx(1.0, abs=1e-12)
         assert scaled['knn_overlap_at_k'] == pytest.approx(1.0, abs=1e-12)
+        tiny_scaled = embedding_quantization_drift(ref * 1e-20, 2.0 * ref * 1e-20, k=5)
+        assert tiny_scaled['relative_l2_error'] == pytest.approx(1.0, abs=1e-12)
+
+        # Identical zero-norm rows yield cosine == 1.0; all-zero ref vs nonzero quant -> inf.
+        ref_with_zeros = ref.copy()
+        ref_with_zeros[:8] = 0.0
+        zero_id = embedding_quantization_drift(ref_with_zeros, ref_with_zeros, k=5)
+        assert zero_id['cosine_mean'] == pytest.approx(1.0, abs=1e-12)
+        assert zero_id['cosine_p05'] == pytest.approx(1.0, abs=1e-12)
+
+        all_zero = np.zeros((10, 4), dtype=np.float64)
+        zero_vs_zero = embedding_quantization_drift(all_zero, all_zero, k=3)
+        assert zero_vs_zero['cosine_mean'] == pytest.approx(1.0)
+        assert zero_vs_zero['relative_l2_error'] == pytest.approx(0.0)
+        zero_vs_nz = embedding_quantization_drift(all_zero, np.ones((10, 4)), k=3)
+        assert zero_vs_nz['cosine_mean'] == pytest.approx(0.0)
+        assert math.isinf(zero_vs_nz['relative_l2_error'])
 
         # Negation flips cosine to -1 and gives relative_l2_error == 2.
         negated = embedding_quantization_drift(ref, -ref, k=5)
@@ -384,6 +415,12 @@ class TestEmbeddingQuantizationDrift:
             embedding_quantization_drift(a, a, k=True)
         with pytest.raises(ValueError, match='smaller than number of samples'):
             embedding_quantization_drift(a, a, k=10)
+
+        # NaN/Inf quantization corruption raises ValueError rather than masking to 0.
+        bad = a.copy()
+        bad[0, 0] = float('nan')
+        with pytest.raises(ValueError, match='finite values'):
+            embedding_quantization_drift(a, bad, k=2)
 
 
 class TestAnalyzeQuantizationDrift:
@@ -471,8 +508,10 @@ class TestAnalyzeQuantizationDrift:
         assert rows[0]['relative_l2_error'] == pytest.approx(0.0)
 
     def test_missing_model_path_yields_none_disk_metrics(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
+        seen_temporal: list[tuple[Any, Any]] = []
+
         def _fake_get_model(name: str, *, backend: str = 'torch', **kwargs: Any) -> Any:
             return SimpleNamespace(
                 model_path='/nonexistent/path/model.onnx',
@@ -488,6 +527,33 @@ class TestAnalyzeQuantizationDrift:
         assert rows[0]['disk_mib'] is None
         assert rows[0]['compression_ratio'] is None
 
+        # PathLike model_path and non-path model_path (None) + year/month forwarding.
+        real_file = tmp_path / 'fake.onnx'
+        real_file.write_bytes(b'x' * (1024 * 1024))
+
+        def _fake_temporal_get_model(
+            name: str, *, backend: str = 'torch', precision: str = 'fp32', **kwargs: Any
+        ) -> Any:
+            def _encode(
+                lon: Any, lat: Any, year: Any = None, month: Any = None
+            ) -> np.ndarray:
+                seen_temporal.append((year, month))
+                return np.column_stack([lon, lat]).astype(np.float32)
+
+            return SimpleNamespace(
+                model_path=real_file if precision == 'fp32' else None, encode=_encode
+            )
+
+        monkeypatch.setattr(codec_mod, 'get_model', _fake_temporal_get_model)
+        t_rows = analyze_quantization_drift(
+            'satclip', precisions=('int8',), n_points=16, k=3, year=2022.0, month=6.0
+        )
+        assert len(seen_temporal) == 2
+        assert all(y is not None and m is not None for y, m in seen_temporal)
+        assert t_rows[0]['ref_disk_mib'] == pytest.approx(1.0)
+        assert t_rows[0]['disk_mib'] is None
+        assert t_rows[0]['compression_ratio'] is None
+
     def test_validation_errors(self) -> None:
         with pytest.raises(ValueError, match='does not have an ONNX export'):
             analyze_quantization_drift('xyz')
@@ -495,8 +561,12 @@ class TestAnalyzeQuantizationDrift:
             analyze_quantization_drift('satclip', n_points=1)
         with pytest.raises(ValueError, match='smaller than n_points'):
             analyze_quantization_drift('satclip', n_points=10, k=10)
+        with pytest.raises(ValueError, match='num_threads must be an int >= 1'):
+            analyze_quantization_drift('terranova', num_threads=0)
         with pytest.raises(ValueError, match='ref_precision'):
             analyze_quantization_drift('mind', ref_precision='fp32')
+        with pytest.raises(ValueError, match='bare string'):
+            analyze_quantization_drift('satclip', precisions='int8')
         with pytest.raises(ValueError, match='not available for ONNX preset'):
             analyze_quantization_drift('terranova', precisions=('int8',))
 
@@ -504,35 +574,47 @@ class TestAnalyzeQuantizationDrift:
 class TestRateResolutionMetrics:
     def test_exact_formulas_and_optional_none_handling(self) -> None:
         res = rate_resolution_metrics(
-            2.0, l_95=39, half_sill_km=500.0, downstream_score=0.8
+            2.0, l_95=39, lmax=48, half_sill_km=500.0, downstream_score=0.8
         )
         expected_bits = 2.0 * 1024.0 * 1024.0 * 8.0
-        expected_cells = (4.0 * math.pi * EARTH_RADIUS_KM**2) / (math.pi * 500.0**2)
+        expected_cell_bits = expected_bits * (
+            math.sin(500.0 / (2.0 * EARTH_RADIUS_KM)) ** 2
+        )
         assert res['disk_mib'] == pytest.approx(2.0)
         assert res['total_bits'] == pytest.approx(expected_bits)
         assert res['bits_per_harmonic_dof'] == pytest.approx(expected_bits / 1600.0)
-        assert res['bits_per_resolved_cell'] == pytest.approx(
-            expected_bits / expected_cells
-        )
+        assert res['l_95_saturated'] is False
+        assert res['bits_per_resolved_cell'] == pytest.approx(expected_cell_bits)
         assert res['score_per_mib'] == pytest.approx(0.4)
+
+        # Saturated l_95 near lmax and antipodal half_sill_km bounded <= total_bits.
+        sat = rate_resolution_metrics(1.0, l_95=47, lmax=48, half_sill_km=25000.0)
+        assert sat['l_95_saturated'] is True
+        assert sat['bits_per_resolved_cell'] == pytest.approx(sat['total_bits'])
 
         # Negative downstream score (e.g. negative R2) is preserved.
         neg = rate_resolution_metrics(4.0, downstream_score=-0.2)
         assert neg['bits_per_harmonic_dof'] is None
+        assert neg['l_95_saturated'] is None
         assert neg['bits_per_resolved_cell'] is None
         assert neg['score_per_mib'] == pytest.approx(-0.05)
 
-        # Non-positive or non-finite resolution inputs map cleanly to None.
+        # Non-positive or non-finite inputs map cleanly to None.
         degen = rate_resolution_metrics(
-            1.0, l_95=0, half_sill_km=float('nan'), downstream_score=None
+            1.0, l_95=0, half_sill_km=float('nan'), downstream_score=float('nan')
         )
         assert degen['bits_per_harmonic_dof'] is None
+        assert degen['l_95_saturated'] is None
         assert degen['bits_per_resolved_cell'] is None
         assert degen['score_per_mib'] is None
 
         degen_neg = rate_resolution_metrics(1.0, l_95=-2, half_sill_km=0.0)
         assert degen_neg['bits_per_harmonic_dof'] is None
         assert degen_neg['bits_per_resolved_cell'] is None
+
+        # Without lmax, l_95_saturated is None even when l_95 is valid.
+        no_lmax = rate_resolution_metrics(1.0, l_95=20)
+        assert no_lmax['l_95_saturated'] is None
 
     def test_validation_errors(self) -> None:
         with pytest.raises(ValueError, match='disk_mib must be finite and positive'):
@@ -543,6 +625,16 @@ class TestRateResolutionMetrics:
             rate_resolution_metrics(float('inf'))
         with pytest.raises(ValueError, match='disk_mib must be finite and positive'):
             rate_resolution_metrics(float('nan'))
+        with pytest.raises(ValueError, match='disk_mib must be finite and positive'):
+            rate_resolution_metrics(True)
+        with pytest.raises(ValueError, match='lmax must be an int >= 1'):
+            rate_resolution_metrics(1.0, lmax=0)
+        with pytest.raises(TypeError, match='l_95 must not be a boolean'):
+            rate_resolution_metrics(1.0, l_95=True)
+        with pytest.raises(TypeError, match='half_sill_km must not be a boolean'):
+            rate_resolution_metrics(1.0, half_sill_km=True)
+        with pytest.raises(TypeError, match='downstream_score must not be a boolean'):
+            rate_resolution_metrics(1.0, downstream_score=True)
 
 
 class TestGeodesicSplineDensity:
@@ -649,6 +741,101 @@ class TestGeodesicSplineDensity:
         )
         assert res_unused['n_cpwl_modules'] == 1
         assert res_unused['relu_transitions_per_1000km'] == pytest.approx(0.0)
+        assert res_unused['relu_step_saturation'] == pytest.approx(0.0)
+
+        # Hamming count is not clipped by (steps - 1) / (arc_km / 1000) ceiling,
+        # and auxiliary non-batch-0 ReLU tensors + train()-mode Dropout work cleanly.
+        class _DenseAuxCPWL(LocationEncoder):
+            name = 'dense-aux-cpwl'
+            embed_dim = 4
+
+            def __init__(self) -> None:
+                super().__init__(device='cpu', batch_size=64)
+                torch.manual_seed(0)
+                self.fc = nn.Linear(3, 128)
+                self.relu = nn.ReLU()
+                self.drop = nn.Dropout(p=0.5)
+                self.aux_relu = nn.ReLU()
+                self.out = nn.Linear(128, 4)
+                with torch.no_grad():
+                    self.fc.bias.zero_()
+
+            def forward(
+                self,
+                coords: Tensor,
+                year: Tensor | None = None,
+                month: Tensor | None = None,
+            ) -> Tensor:
+                # Auxiliary register tensor with shape[0] != batch size is skipped cleanly.
+                _ = self.aux_relu(torch.randn(3, 8))
+                lon = torch.deg2rad(coords[:, 0])
+                lat = torch.deg2rad(coords[:, 1])
+                xyz = torch.stack(
+                    (
+                        torch.cos(lat) * torch.cos(lon),
+                        torch.cos(lat) * torch.sin(lon),
+                        torch.sin(lat),
+                    ),
+                    dim=-1,
+                )
+                return self.out(self.drop(self.relu(self.fc(torch.sin(25.0 * xyz)))))
+
+        dense = _DenseAuxCPWL()
+        dense.train()
+        res_dense_a = geodesic_spline_density(
+            dense, n_transects=2, steps_per_transect=32, arc_km=2000.0, seed=0
+        )
+        assert dense.training
+        assert dense.drop.training
+        res_dense_b = geodesic_spline_density(
+            dense, n_transects=2, steps_per_transect=32, arc_km=2000.0, seed=0
+        )
+        assert res_dense_a == res_dense_b
+        assert res_dense_a['relu_transitions_per_1000km'] is not None
+        assert res_dense_a['relu_step_saturation'] is not None
+        # Exceeds old step-ceiling 31 / 2.0 = 15.5 because multiple neurons flip per step.
+        assert res_dense_a['relu_transitions_per_1000km'] > 31.0 / 2.0
+        assert 0.0 < res_dense_a['relu_step_saturation'] <= 1.0
+
+    def test_ulp_jitter_duck_encoder_and_non_finite_rejection(self) -> None:
+        # Constant 10.0 + 1-ULP float32 jitter must yield 0.0 turning points.
+        class _ULPJitterDuck:
+            def encode(
+                self, lon: Any, lat: Any, year: Any = None, month: Any = None
+            ) -> np.ndarray:
+                n = len(lon)
+                base = np.full((n, 4), 10.0, dtype=np.float32)
+                ulp = np.spacing(np.float32(10.0))
+                alt = np.where(np.arange(n) % 2 == 0, ulp, -ulp).astype(np.float32)
+                return base + alt[:, None]
+
+        res_duck = geodesic_spline_density(
+            cast(LocationEncoder, _ULPJitterDuck()),
+            n_transects=2,
+            steps_per_transect=64,
+            arc_km=1000.0,
+        )
+        assert res_duck['n_cpwl_modules'] == 0
+        assert res_duck['relu_transitions_per_1000km'] is None
+        assert res_duck['relu_step_saturation'] is None
+        assert res_duck['turning_points_per_1000km'] == pytest.approx(0.0)
+
+        class _NaNEncoder(LocationEncoder):
+            name = 'nan-enc'
+            embed_dim = 2
+
+            def forward(
+                self,
+                coords: Tensor,
+                year: Tensor | None = None,
+                month: Tensor | None = None,
+            ) -> Tensor:
+                return torch.full((coords.shape[0], 2), float('nan'))
+
+        with pytest.raises(ValueError, match='non-finite'):
+            geodesic_spline_density(
+                _NaNEncoder(), n_transects=1, steps_per_transect=8, arc_km=500.0
+            )
 
     def test_onnx_black_box_encoder(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -660,6 +847,7 @@ class TestGeodesicSplineDensity:
         )
         assert res['n_cpwl_modules'] == 0
         assert res['relu_transitions_per_1000km'] is None
+        assert res['relu_step_saturation'] is None
         assert isinstance(res['turning_points_per_1000km'], float)
         assert isinstance(res['total_variation_per_1000km'], float)
         assert res['turning_points_per_1000km'] > 0.0
@@ -675,6 +863,8 @@ class TestGeodesicSplineDensity:
             geodesic_spline_density(enc, steps_per_transect=2)
         with pytest.raises(ValueError, match='arc_km'):
             geodesic_spline_density(enc, arc_km=0.0)
+        with pytest.raises(ValueError, match='arc_km'):
+            geodesic_spline_density(enc, arc_km=True)
         with pytest.raises(ValueError, match='arc_km'):
             geodesic_spline_density(enc, arc_km=float('nan'))
 

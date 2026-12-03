@@ -18,20 +18,24 @@ from .variogram import EARTH_RADIUS_KM, sample_sphere_points
 if TYPE_CHECKING:
     from ..models._base import LocationEncoder
 
-_EPS: float = 1e-12
+_REL_RANK_TOL: float = 1e-12
 _COS_LAT_MIN: float = 1e-6
 
 
 def _validate_coords(
     lon: NDArray[np.floating[Any]], lat: NDArray[np.floating[Any]]
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Validate and coerce 1D longitude and latitude arrays to float64."""
+    """Validate and coerce 1D WGS84 longitude and latitude arrays to float64."""
     lon_arr = np.asarray(lon, dtype=np.float64)
     lat_arr = np.asarray(lat, dtype=np.float64)
     if lon_arr.ndim != 1 or lat_arr.ndim != 1 or lon_arr.shape != lat_arr.shape:
         raise ValueError('lon and lat must be 1D arrays of equal length.')
     if lon_arr.shape[0] == 0:
         raise ValueError('lon and lat must be non-empty.')
+    if not (np.all(np.isfinite(lon_arr)) and np.all(np.isfinite(lat_arr))):
+        raise ValueError('lon and lat must contain only finite values.')
+    if np.any(np.abs(lat_arr) > 90.0):
+        raise ValueError('lat must lie within [-90, 90] degrees.')
     return lon_arr, lat_arr
 
 
@@ -52,10 +56,9 @@ def _resolve_temporal(
 
 
 def _validate_positive_float(value: float, name: str) -> float:
-    """Validate that *value* is a finite positive float."""
-    val = float(value)
-    if not np.isfinite(val) or val <= 0.0:
-        raise ValueError(f'{name} must be finite and positive, got {value}.')
+    """Validate that *value* is a finite non-boolean positive float."""
+    if isinstance(value, bool) or not np.isfinite(val := float(value)) or val <= 0.0:
+        raise ValueError(f'{name} must be finite and positive, got {value!r}.')
     return val
 
 
@@ -67,14 +70,49 @@ def _validate_positive_int(value: int, name: str, *, minimum: int = 1) -> int:
 
 
 def _validate_jacobian(jacobian: NDArray[np.floating[Any]]) -> NDArray[np.float64]:
-    """Validate and coerce a tangent Jacobian array of shape ``(N, D, 2)``."""
+    """Validate and coerce a finite tangent Jacobian array of shape ``(N, D, 2)``."""
     jac = np.asarray(jacobian, dtype=np.float64)
     if jac.ndim != 3 or jac.shape[0] == 0 or jac.shape[1] == 0 or jac.shape[2] != 2:
         raise ValueError(
             f'jacobian must have shape (N, D, 2) with N >= 1 and D >= 1, '
             f'got {jac.shape}.'
         )
+    if not np.all(np.isfinite(jac)):
+        raise ValueError('jacobian must contain only finite values.')
     return jac
+
+
+def _safe_ratio(num: float, den: float) -> float:
+    """Divide non-negative scalars with exact ``0/0 -> nan`` and ``pos/0 -> inf``."""
+    if den <= 0.0:
+        return float('nan') if num <= 0.0 else float('inf')
+    return num / den
+
+
+def _elementwise_ratio(
+    num: NDArray[np.float64], den: NDArray[np.float64], *, zero_over_zero: float
+) -> NDArray[np.float64]:
+    """Compute non-negative elementwise ratios without division-by-zero warnings."""
+    pos_den = den > 0.0
+    safe_den = np.where(pos_den, den, 1.0)
+    zero_fallback = np.where(num <= 0.0, zero_over_zero, np.inf)
+    return np.where(pos_den, num / safe_den, zero_fallback)
+
+
+def _quantile_with_inf(values: NDArray[np.float64], q: float) -> float:
+    """Compute percentile *q* ignoring NaNs and preserving ``inf`` without warnings."""
+    valid = values[~np.isnan(values)]
+    if valid.size == 0:
+        return float('nan')
+    ordered = np.sort(valid)
+    pos = (q / 100.0) * float(ordered.size - 1)
+    lo = math.floor(pos)
+    hi = math.ceil(pos)
+    v_lo = float(ordered[lo])
+    v_hi = float(ordered[hi])
+    if lo == hi or not math.isfinite(v_hi):
+        return v_hi if pos > float(lo) else v_lo
+    return v_lo + (pos - float(lo)) * (v_hi - v_lo)
 
 
 def _geodesic_move(
@@ -83,21 +121,29 @@ def _geodesic_move(
     dist_km: float,
     bearing_rad: float,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Advance coordinates along a fixed spherical bearing by *dist_km*."""
+    """Advance coordinates along a fixed spherical bearing in a 3D tangent frame."""
     ang = dist_km / EARTH_RADIUS_KM
     p1 = np.radians(lat)
     l1 = np.radians(lon)
     sin_p1 = np.sin(p1)
     cos_p1 = np.cos(p1)
-    sin_ang = math.sin(ang)
+    sin_l1 = np.sin(l1)
+    cos_l1 = np.cos(l1)
     cos_ang = math.cos(ang)
-    sin_p2 = sin_p1 * cos_ang + cos_p1 * sin_ang * math.cos(bearing_rad)
-    p2 = np.arcsin(np.clip(sin_p2, -1.0, 1.0))
-    l2 = l1 + np.arctan2(
-        math.sin(bearing_rad) * sin_ang * cos_p1, cos_ang - sin_p1 * np.sin(p2)
+    sin_ang = math.sin(ang)
+    cos_b = math.cos(bearing_rad)
+    sin_b = math.sin(bearing_rad)
+
+    qx = cos_ang * (cos_p1 * cos_l1) + sin_ang * (
+        -cos_b * sin_p1 * cos_l1 - sin_b * sin_l1
     )
-    lon2 = (np.degrees(l2) + 180.0) % 360.0 - 180.0
-    lat2 = np.degrees(p2)
+    qy = cos_ang * (cos_p1 * sin_l1) + sin_ang * (
+        -cos_b * sin_p1 * sin_l1 + sin_b * cos_l1
+    )
+    qz = cos_ang * sin_p1 + sin_ang * (cos_b * cos_p1)
+
+    lat2 = np.degrees(np.arctan2(qz, np.hypot(qx, qy)))
+    lon2 = (np.degrees(np.arctan2(qy, qx)) + 180.0) % 360.0 - 180.0
     return lon2.astype(np.float64), lat2.astype(np.float64)
 
 
@@ -114,13 +160,14 @@ def tangent_jacobian_fd(
 
     Evaluates ``[d_E f, d_N f]`` in embedding units per kilometre by stepping
     ``±eps_km`` along exact spherical geodesic bearings (90° East / -90° West and
-    0° North / 180° South). Works black-box for any
+    0° North / 180° South) in a 3D unit-sphere tangent frame that stays exact
+    even at the poles. Works black-box for any
     :class:`~neuralftw.models.LocationEncoder` (PyTorch, ONNX, or products).
 
     Args:
         encoder: Instantiated :class:`~neuralftw.models.LocationEncoder`.
         lon: 1D array of longitudes in WGS84 degrees.
-        lat: 1D array of latitudes in WGS84 degrees.
+        lat: 1D array of latitudes in WGS84 degrees (``[-90, 90]``).
         eps_km: Geodesic finite-difference half-step in kilometres (must be
             positive).
         year: Optional scalar or 1D array of observation years matching *lon*.
@@ -173,11 +220,15 @@ def tangent_jacobian_autograd(
     CPU, MPS, and CUDA) to extract ``(df/dlon, df/dlat)`` in two reverse-mode
     passes regardless of embedding dimension, then scales into the local
     orthonormal East-North tangent frame via ``R * max(cos(lat), 1e-6)`` and ``R``.
+    Temporarily switches *encoder* to ``eval()`` mode and disables
+    ``torch.inference_mode()`` so BatchNorm/Dropout layers remain deterministic
+    and differentiable. Note that WGS84 ``(lon, lat)`` charts are singular right
+    at ``|lat| == 90°``; use :func:`tangent_jacobian_fd` directly on the poles.
 
     Args:
         encoder: Differentiable PyTorch :class:`~neuralftw.models.LocationEncoder`.
         lon: 1D array of longitudes in WGS84 degrees.
-        lat: 1D array of latitudes in WGS84 degrees.
+        lat: 1D array of latitudes in WGS84 degrees (``[-90, 90]``).
         year: Optional scalar or 1D array of observation years matching *lon*.
         month: Optional scalar or 1D array of observation months matching *lon*.
 
@@ -203,65 +254,79 @@ def tangent_jacobian_autograd(
     batch_size = encoder.batch_size
     chunks: list[NDArray[np.float64]] = []
 
-    for start in range(0, n, batch_size):
-        stop = min(start + batch_size, n)
-        coords_np = np.empty((stop - start, 2), dtype=np.float32)
-        coords_np[:, 0] = lon_arr[start:stop]
-        coords_np[:, 1] = lat_arr[start:stop]
-        coords_t = torch.as_tensor(coords_np, dtype=torch.float32, device=device)
-        coords_t.requires_grad_(True)
-
-        year_t = (
-            None
-            if year_arr is None
-            else torch.as_tensor(
-                year_arr[start:stop].astype(np.float32),
-                dtype=torch.float32,
-                device=device,
-            )
-        )
-        month_t = (
-            None
-            if month_arr is None
-            else torch.as_tensor(
-                month_arr[start:stop].astype(np.float32),
-                dtype=torch.float32,
-                device=device,
-            )
-        )
-
-        with torch.enable_grad(), sdpa_kernel(SDPBackend.MATH):
-            out = encoder(coords_t, year=year_t, month=month_t)
-            if not out.requires_grad:
-                raise RuntimeError(
-                    'Encoder forward pass is not differentiable with respect to '
-                    'coordinates; use tangent_jacobian_fd for black-box or '
-                    'non-differentiable encoders.'
+    prev_training = [(mod, mod.training) for mod in encoder.modules()]
+    encoder.eval()
+    try:
+        with (
+            torch.inference_mode(False),
+            torch.enable_grad(),
+            sdpa_kernel(SDPBackend.MATH),
+        ):
+            for start in range(0, n, batch_size):
+                stop = min(start + batch_size, n)
+                coords_np = np.empty((stop - start, 2), dtype=np.float32)
+                coords_np[:, 0] = lon_arr[start:stop]
+                coords_np[:, 1] = lat_arr[start:stop]
+                coords_t = torch.as_tensor(
+                    coords_np, dtype=torch.float32, device=device
                 )
-            dummy = torch.zeros_like(out, requires_grad=True)
-            (vjp,) = torch.autograd.grad(
-                out,
-                (coords_t,),
-                grad_outputs=(dummy,),
-                create_graph=True,
-                allow_unused=True,
-            )
-            if vjp is None:
-                raise RuntimeError(
-                    'Encoder forward pass is not differentiable with respect to '
-                    'coordinates; use tangent_jacobian_fd for discrete, black-box, '
-                    'or non-differentiable encoders.'
-                )
-            (j_lon,) = torch.autograd.grad(vjp[:, 0].sum(), (dummy,), retain_graph=True)
-            (j_lat,) = torch.autograd.grad(
-                vjp[:, 1].sum(), (dummy,), retain_graph=False
-            )
-            j_lon_np = j_lon.detach().cpu().numpy().astype(np.float64, copy=False)
-            j_lat_np = j_lat.detach().cpu().numpy().astype(np.float64, copy=False)
+                coords_t.requires_grad_(True)
 
-        d_east = j_lon_np * east_scale[start:stop, None]
-        d_north = j_lat_np * north_scale
-        chunks.append(np.stack((d_east, d_north), axis=-1))
+                year_t = (
+                    None
+                    if year_arr is None
+                    else torch.as_tensor(
+                        year_arr[start:stop].astype(np.float32),
+                        dtype=torch.float32,
+                        device=device,
+                    )
+                )
+                month_t = (
+                    None
+                    if month_arr is None
+                    else torch.as_tensor(
+                        month_arr[start:stop].astype(np.float32),
+                        dtype=torch.float32,
+                        device=device,
+                    )
+                )
+
+                out = encoder(coords_t, year=year_t, month=month_t)
+                if not out.requires_grad:
+                    raise RuntimeError(
+                        'Encoder forward pass is not differentiable with respect to '
+                        'coordinates; use tangent_jacobian_fd for black-box or '
+                        'non-differentiable encoders.'
+                    )
+                dummy = torch.zeros_like(out, requires_grad=True)
+                (vjp,) = torch.autograd.grad(
+                    out,
+                    (coords_t,),
+                    grad_outputs=(dummy,),
+                    create_graph=True,
+                    allow_unused=True,
+                )
+                if vjp is None or not vjp.requires_grad:
+                    raise RuntimeError(
+                        'Encoder forward pass is not differentiable with respect to '
+                        'coordinates; use tangent_jacobian_fd for discrete, black-box, '
+                        'or non-differentiable encoders.'
+                    )
+                (j_lon,) = torch.autograd.grad(
+                    vjp[:, 0].sum(), (dummy,), retain_graph=True
+                )
+                (j_lat,) = torch.autograd.grad(
+                    vjp[:, 1].sum(), (dummy,), retain_graph=False
+                )
+                j_lon_np = j_lon.detach().cpu().numpy().astype(np.float64, copy=False)
+                j_lat_np = j_lat.detach().cpu().numpy().astype(np.float64, copy=False)
+
+                d_east = j_lon_np * east_scale[start:stop, None]
+                d_north = j_lat_np * north_scale
+                chunks.append(np.stack((d_east, d_north), axis=-1))
+    finally:
+        for mod, was_training in prev_training:
+            mod.train(was_training)
 
     return np.concatenate(chunks, axis=0)
 
@@ -273,28 +338,33 @@ def pullback_metric_stats(
 
     Computes local singular values ``sigma_1 >= sigma_2 >= 0`` of each ``(D, 2)``
     tangent Jacobian to measure local Lipschitz sensitivity (``sigma_1``),
-    directional anisotropy (``sigma_1 / max(sigma_2, eps)``), area distortion
-    (``sigma_1 * sigma_2``), and Dirichlet energy (``mean(||J||_F^2)``). When
-    *land_mask* contains both ``True`` and ``False`` entries, also computes the
-    land-vs-ocean spatial adaptivity index.
+    scale-invariant directional anisotropy (``sigma_1 / sigma_2``, returning
+    ``inf`` on rank-1 points and ignoring flat ``sigma_1 == 0`` points), area
+    distortion (``sigma_1 * sigma_2``), and Dirichlet energy
+    (``mean(||J||_F^2)``). When *land_mask* contains both ``True`` and ``False``
+    entries, also computes the land-vs-ocean spatial adaptivity index.
 
     Args:
-        jacobian: Tangent Jacobian array of shape ``(N, D, 2)``.
+        jacobian: Finite tangent Jacobian array of shape ``(N, D, 2)``.
         land_mask: Optional 1D boolean mask of length ``N`` (``True`` on land).
 
     Returns:
         Dictionary of scalar pullback Riemannian metric statistics.
 
     Raises:
-        ValueError: If *jacobian* does not have shape ``(N, D, 2)`` or *land_mask*
-            does not match ``N``.
+        ValueError: If *jacobian* does not have finite shape ``(N, D, 2)`` or
+            *land_mask* does not match ``N``.
     """
     jac = _validate_jacobian(jacobian)
     sv = np.linalg.svd(jac, compute_uv=False)
     sigma_1 = sv[:, 0]
     sigma_2 = sv[:, 1] if sv.shape[1] >= 2 else np.zeros_like(sigma_1)
 
-    anisotropy = sigma_1 / np.maximum(sigma_2, _EPS)
+    full_rank = sigma_2 > _REL_RANK_TOL * sigma_1
+    safe_s2 = np.where(full_rank, sigma_2, 1.0)
+    anisotropy = np.where(
+        sigma_1 <= 0.0, np.nan, np.where(full_rank, sigma_1 / safe_s2, np.inf)
+    )
     area_distortion = sigma_1 * sigma_2
     dirichlet_energy = float(np.mean(np.sum(jac * jac, axis=(1, 2))))
 
@@ -302,8 +372,8 @@ def pullback_metric_stats(
         'local_lipschitz_median': float(np.median(sigma_1)),
         'local_lipschitz_p95': float(np.percentile(sigma_1, 95.0)),
         'local_lipschitz_max': float(np.max(sigma_1)),
-        'anisotropy_median': float(np.median(anisotropy)),
-        'anisotropy_p95': float(np.percentile(anisotropy, 95.0)),
+        'anisotropy_median': _quantile_with_inf(anisotropy, 50.0),
+        'anisotropy_p95': _quantile_with_inf(anisotropy, 95.0),
         'area_distortion_median': float(np.median(area_distortion)),
         'dirichlet_energy': dirichlet_energy,
     }
@@ -320,7 +390,7 @@ def pullback_metric_stats(
             ocean_med = float(np.median(sigma_1[~mask]))
             stats['land_lipschitz_median'] = land_med
             stats['ocean_lipschitz_median'] = ocean_med
-            stats['spatial_adaptivity_index'] = land_med / max(ocean_med, _EPS)
+            stats['spatial_adaptivity_index'] = _safe_ratio(land_med, ocean_med)
 
     return stats
 
@@ -338,17 +408,22 @@ def antimeridian_seam_discontinuity(
     """Measure embedding jump across the ``±180°`` antimeridian seam.
 
     Compares ``||f(+180 - eps_deg, lat) - f(-180 + eps_deg, lat)||_2`` across
-    *n_lats* latitudes in ``[-lat_max, lat_max]`` against random interior pairs at
-    the exact same latitudes and identical longitudinal separation ``2 * eps_deg``.
+    *n_lats* latitudes in ``[-lat_max, lat_max]`` against immediately adjacent
+    interior pairs on both sides of the antimeridian (``+180 - 3*eps_deg`` to
+    ``+180 - eps_deg`` and ``-180 + eps_deg`` to ``-180 + 3*eps_deg``) at the
+    exact same latitudes and identical longitudinal separation ``2 * eps_deg``.
+    Using locally adjacent baselines avoids confounding seam jumps with
+    land-vs-ocean gradient contrast or Cartesian axis symmetry.
 
     Args:
         encoder: Instantiated :class:`~neuralftw.models.LocationEncoder`.
-        eps_deg: Half-gap in degrees on each side of ``±180°`` (in ``(0, 90)``).
-        n_lats: Number of latitudes sampled evenly across ``[-lat_max, lat_max]``.
+        eps_deg: Half-gap in degrees on each side of ``±180°`` (in ``(0, 60)``).
+        n_lats: Number of latitudes sampled evenly across ``[-lat_max, lat_max]``
+            (evaluates at ``0°`` when ``n_lats == 1``).
         lat_max: Maximum absolute latitude in degrees (in ``(0, 90)``).
         year: Optional scalar observation year forwarded to *encoder*.
         month: Optional scalar observation month forwarded to *encoder*.
-        seed: Random seed for reproducible baseline longitudes.
+        seed: Retained for API compatibility (baseline sampling is deterministic).
 
     Returns:
         Dictionary with ``'seam_l2_median'``, ``'baseline_l2_median'``, and
@@ -357,24 +432,26 @@ def antimeridian_seam_discontinuity(
     Raises:
         ValueError: If *eps_deg*, *n_lats*, or *lat_max* are out of range.
     """
-    eps = float(eps_deg)
-    if not np.isfinite(eps) or not (0.0 < eps < 90.0):
-        raise ValueError(f'eps_deg must be finite and in (0, 90), got {eps_deg}.')
+    _ = seed
+    eps = _validate_positive_float(eps_deg, 'eps_deg')
+    if eps >= 60.0:
+        raise ValueError(f'eps_deg must be finite and in (0, 60), got {eps_deg}.')
     n = _validate_positive_int(n_lats, 'n_lats', minimum=1)
-    lmax = float(lat_max)
-    if not np.isfinite(lmax) or not (0.0 < lmax < 90.0):
+    lmax = _validate_positive_float(lat_max, 'lat_max')
+    if lmax >= 90.0:
         raise ValueError(f'lat_max must be finite and in (0, 90), got {lat_max}.')
 
-    lats = np.linspace(-lmax, lmax, n, dtype=np.float64)
+    lats = (
+        np.array([0.0], dtype=np.float64)
+        if n == 1
+        else np.linspace(-lmax, lmax, n, dtype=np.float64)
+    )
     lon_pos = np.full(n, 180.0 - eps, dtype=np.float64)
     lon_neg = np.full(n, -180.0 + eps, dtype=np.float64)
+    lon_west = np.full(n, 180.0 - 3.0 * eps, dtype=np.float64)
+    lon_east = np.full(n, -180.0 + 3.0 * eps, dtype=np.float64)
 
-    rng = np.random.default_rng(seed)
-    lon_mid = rng.uniform(-180.0 + 2.0 * eps, 180.0 - 2.0 * eps, size=n)
-    lon_base_a = lon_mid - eps
-    lon_base_b = lon_mid + eps
-
-    all_lon = np.concatenate((lon_pos, lon_neg, lon_base_a, lon_base_b))
+    all_lon = np.concatenate((lon_pos, lon_neg, lon_west, lon_east))
     all_lat = np.tile(lats, 4)
     all_year = _resolve_temporal(year, 4 * n, 'year')
     all_month = _resolve_temporal(month, 4 * n, 'month')
@@ -383,15 +460,22 @@ def antimeridian_seam_discontinuity(
         encoder.encode(all_lon, all_lat, year=all_year, month=all_month),
         dtype=np.float64,
     )
-    seam_l2 = np.linalg.norm(emb[:n] - emb[n : 2 * n], axis=1)
-    base_l2 = np.linalg.norm(emb[2 * n : 3 * n] - emb[3 * n :], axis=1)
+    f_pos = emb[:n]
+    f_neg = emb[n : 2 * n]
+    f_west = emb[2 * n : 3 * n]
+    f_east = emb[3 * n :]
+
+    seam_l2 = np.linalg.norm(f_pos - f_neg, axis=1)
+    base_l2 = np.concatenate(
+        (np.linalg.norm(f_pos - f_west, axis=1), np.linalg.norm(f_neg - f_east, axis=1))
+    )
 
     seam_med = float(np.median(seam_l2))
     base_med = float(np.median(base_l2))
     return {
         'seam_l2_median': seam_med,
         'baseline_l2_median': base_med,
-        'seam_jump_ratio': seam_med / max(base_med, _EPS),
+        'seam_jump_ratio': _safe_ratio(seam_med, base_med),
     }
 
 
@@ -434,9 +518,9 @@ def polar_pinching_ratio(
     """
     eps = _validate_positive_float(eps_km, 'eps_km')
     n = _validate_positive_int(n_points, 'n_points', minimum=1)
-    pmin = float(polar_min_lat)
-    emax = float(equator_max_lat)
-    if not (np.isfinite(pmin) and np.isfinite(emax) and 0.0 < emax < pmin < 90.0):
+    pmin = _validate_positive_float(polar_min_lat, 'polar_min_lat')
+    emax = _validate_positive_float(equator_max_lat, 'equator_max_lat')
+    if not (emax < pmin < 90.0):
         raise ValueError(
             f'Expected 0 < equator_max_lat < polar_min_lat < 90, '
             f'got equator_max_lat={equator_max_lat}, polar_min_lat={polar_min_lat}.'
@@ -470,10 +554,10 @@ def polar_pinching_ratio(
     return {
         'polar_lipschitz_median': polar_lip,
         'equator_lipschitz_median': eq_lip,
-        'polar_magnification_ratio': polar_lip / max(eq_lip, _EPS),
+        'polar_magnification_ratio': _safe_ratio(polar_lip, eq_lip),
         'polar_anisotropy_median': polar_aniso,
         'equator_anisotropy_median': eq_aniso,
-        'polar_anisotropy_ratio': polar_aniso / max(eq_aniso, _EPS),
+        'polar_anisotropy_ratio': _safe_ratio(polar_aniso, eq_aniso),
     }
 
 
@@ -481,15 +565,15 @@ def directional_isotropy_ratio(jacobian: NDArray[np.floating[Any]]) -> dict[str,
     """Compare East-West vs. North-South gradient magnitudes from tangent Jacobians.
 
     Args:
-        jacobian: Tangent Jacobian array of shape ``(N, D, 2)`` with columns
-            ``(d_east, d_north)``.
+        jacobian: Finite tangent Jacobian array of shape ``(N, D, 2)`` with
+            columns ``(d_east, d_north)``.
 
     Returns:
         Dictionary with ``'east_norm_median'``, ``'north_norm_median'``, and
         ``'ew_ns_ratio'``.
 
     Raises:
-        ValueError: If *jacobian* does not have shape ``(N, D, 2)``.
+        ValueError: If *jacobian* does not have finite shape ``(N, D, 2)``.
     """
     jac = _validate_jacobian(jacobian)
     east_med = float(np.median(np.linalg.norm(jac[:, :, 0], axis=1)))
@@ -497,7 +581,7 @@ def directional_isotropy_ratio(jacobian: NDArray[np.floating[Any]]) -> dict[str,
     return {
         'east_norm_median': east_med,
         'north_norm_median': north_med,
-        'ew_ns_ratio': east_med / max(north_med, _EPS),
+        'ew_ns_ratio': _safe_ratio(east_med, north_med),
     }
 
 
@@ -506,20 +590,22 @@ def ad_fd_jacobian_discrepancy(
     lon: NDArray[np.floating[Any]],
     lat: NDArray[np.floating[Any]],
     *,
-    eps_km_list: Sequence[float] = (0.1, 1.0, 10.0),
+    eps_km_list: Sequence[float] = (1.0, 10.0),
     year: float | NDArray[np.floating[Any]] | None = None,
     month: float | NDArray[np.floating[Any]] | None = None,
 ) -> dict[str, Any]:
     """Measure relative Frobenius discrepancy between autograd and finite-difference Jacobians.
 
-    Evaluates ``||J_AD - J_FD(eps)||_F / max(||J_AD||_F, eps_floor)`` across each
-    geodesic scale in *eps_km_list* to diagnose grid-boundary kinks, hash
-    discontinuities, and micro-scale high-frequency aliasing.
+    Evaluates ``||J_AD - J_FD(eps)||_F / ||J_AD||_F`` across each geodesic scale
+    in *eps_km_list* to diagnose grid-boundary kinks, hash discontinuities, and
+    micro-scale high-frequency aliasing. Defaults to ``(1.0, 10.0)`` km to avoid
+    ``float32`` catastrophic cancellation that dominates sub-kilometre steps on
+    smooth encoders.
 
     Args:
         encoder: Differentiable PyTorch :class:`~neuralftw.models.LocationEncoder`.
         lon: 1D array of longitudes in WGS84 degrees.
-        lat: 1D array of latitudes in WGS84 degrees.
+        lat: 1D array of latitudes in WGS84 degrees (``[-90, 90]``).
         eps_km_list: Non-empty sequence of positive finite-difference scales in
             kilometres.
         year: Optional scalar or 1D array of observation years matching *lon*.
@@ -545,7 +631,7 @@ def ad_fd_jacobian_discrepancy(
     j_ad = tangent_jacobian_autograd(
         encoder, lon_arr, lat_arr, year=year_arr, month=month_arr
     )
-    ad_norm = np.maximum(np.linalg.norm(j_ad, axis=(1, 2)), _EPS)
+    ad_norm = np.linalg.norm(j_ad, axis=(1, 2))
 
     by_scale: dict[float, float] = {}
     for eps in scales:
@@ -553,7 +639,8 @@ def ad_fd_jacobian_discrepancy(
             encoder, lon_arr, lat_arr, eps_km=eps, year=year_arr, month=month_arr
         )
         diff_norm = np.linalg.norm(j_ad - j_fd, axis=(1, 2))
-        by_scale[eps] = float(np.median(diff_norm / ad_norm))
+        rel = _elementwise_ratio(diff_norm, ad_norm, zero_over_zero=0.0)
+        by_scale[eps] = _quantile_with_inf(rel, 50.0)
 
     return {
         'discrepancy_by_eps_km': by_scale,
@@ -576,14 +663,20 @@ def multiscale_roughness(
     Samples an equally spaced geodesic ring of *n_ring* points at *radius_km*
     around each coordinate to compute:
 
-    - ``local_roughness_ratio``: median ``||f(x) - mean_ring|| / max(||f(x)||, eps)``
+    - ``local_roughness_ratio``: median ``||f(x) - mean_ring|| / ||f(x)||``
     - ``laplacian_norm_median``: median ``||(4 / r^2) * (mean_ring - f(x))||``
-    - ``curvature_to_gradient_ratio``: median ``||Laplacian f|| / max(||J||_F, eps)``
+    - ``curvature_to_gradient_ratio``: median ``||Laplacian f|| / ||J||_F``
+
+    Cardinal bearings already present in the ring (e.g. North/South for even
+    *n_ring* and all four cardinals when *n_ring* is a multiple of 4) are reused
+    without duplicate forward passes. Even ``n_ring >= 4`` is recommended to
+    cancel odd-order Taylor terms; note that very small *radius_km* can approach
+    ``float32`` cancellation on ultra-smooth encoders.
 
     Args:
         encoder: Instantiated :class:`~neuralftw.models.LocationEncoder`.
         lon: 1D array of longitudes in WGS84 degrees.
-        lat: 1D array of latitudes in WGS84 degrees.
+        lat: 1D array of latitudes in WGS84 degrees (``[-90, 90]``).
         radius_km: Geodesic ring radius in kilometres (must be positive).
         n_ring: Number of evenly spaced ring bearings around each point
             (integer >= 3).
@@ -613,12 +706,22 @@ def multiscale_roughness(
         lons.append(r_lon)
         lats.append(r_lat)
 
-    for bearing in (0.5 * math.pi, -0.5 * math.pi, 0.0, math.pi):
-        c_lon, c_lat = _geodesic_move(lon_arr, lat_arr, radius, bearing)
-        lons.append(c_lon)
-        lats.append(c_lat)
+    # Reuse exact cardinal bearings already evaluated in the geodesic ring.
+    cardinal_block: dict[str, int] = {'N': 1}
+    if k_ring % 2 == 0:
+        cardinal_block['S'] = 1 + k_ring // 2
+    if k_ring % 4 == 0:
+        cardinal_block['E'] = 1 + k_ring // 4
+        cardinal_block['W'] = 1 + (3 * k_ring) // 4
 
-    n_blocks = 1 + k_ring + 4
+    for label, bearing in (('E', 0.5 * math.pi), ('W', -0.5 * math.pi), ('S', math.pi)):
+        if label not in cardinal_block:
+            cardinal_block[label] = len(lons)
+            c_lon, c_lat = _geodesic_move(lon_arr, lat_arr, radius, bearing)
+            lons.append(c_lon)
+            lats.append(c_lat)
+
+    n_blocks = len(lons)
     all_lon = np.concatenate(lons)
     all_lat = np.concatenate(lats)
     all_year = None if year_arr is None else np.tile(year_arr, n_blocks)
@@ -628,30 +731,25 @@ def multiscale_roughness(
         encoder.encode(all_lon, all_lat, year=all_year, month=all_month),
         dtype=np.float64,
     )
-    f_center = emb[:n]
-    ring_mean = emb[n : (1 + k_ring) * n].reshape(k_ring, n, -1).mean(axis=0)
+    blocks = emb.reshape(n_blocks, n, -1)
+    f_center = blocks[0]
+    ring_mean = blocks[1 : 1 + k_ring].mean(axis=0)
 
-    card_start = (1 + k_ring) * n
     inv_2r = 0.5 / radius
-    d_east = (
-        emb[card_start : card_start + n] - emb[card_start + n : card_start + 2 * n]
-    ) * inv_2r
-    d_north = (
-        emb[card_start + 2 * n : card_start + 3 * n]
-        - emb[card_start + 3 * n : card_start + 4 * n]
-    ) * inv_2r
+    d_east = (blocks[cardinal_block['E']] - blocks[cardinal_block['W']]) * inv_2r
+    d_north = (blocks[cardinal_block['N']] - blocks[cardinal_block['S']]) * inv_2r
     jac_frob = np.sqrt(np.sum(d_east * d_east + d_north * d_north, axis=1))
 
     diff_norm = np.linalg.norm(f_center - ring_mean, axis=1)
     center_norm = np.linalg.norm(f_center, axis=1)
-    roughness = diff_norm / np.maximum(center_norm, _EPS)
+    roughness = _elementwise_ratio(diff_norm, center_norm, zero_over_zero=np.nan)
     lap_norm = (4.0 / (radius * radius)) * diff_norm
-    curv_to_grad = lap_norm / np.maximum(jac_frob, _EPS)
+    curv_to_grad = _elementwise_ratio(lap_norm, jac_frob, zero_over_zero=np.nan)
 
     return {
-        'local_roughness_ratio': float(np.median(roughness)),
+        'local_roughness_ratio': _quantile_with_inf(roughness, 50.0),
         'laplacian_norm_median': float(np.median(lap_norm)),
-        'curvature_to_gradient_ratio': float(np.median(curv_to_grad)),
+        'curvature_to_gradient_ratio': _quantile_with_inf(curv_to_grad, 50.0),
     }
 
 
@@ -678,8 +776,8 @@ def analyze_geometry(
             :func:`multiscale_roughness`.
         include_autograd: If ``True``, also evaluate
             :func:`ad_fd_jacobian_discrepancy` and include ``'ad_fd_discrepancy'``.
-        land_mask: If ``True``, compute a global land mask via
-            :func:`~neuralftw.viz.make_land_mask` for spatial adaptivity stats.
+        land_mask: If ``True``, compute a global land mask (including Antarctica)
+            via :func:`~neuralftw.viz.make_land_mask` for spatial adaptivity stats.
         year: Optional scalar observation year forwarded to *encoder*.
         month: Optional scalar observation month forwarded to *encoder*.
         seed: Random seed for reproducible global sampling.
@@ -699,7 +797,7 @@ def analyze_geometry(
     radius = _validate_positive_float(roughness_radius_km, 'roughness_radius_km')
 
     lon, lat = sample_sphere_points(n, seed=seed)
-    mask = make_land_mask(lon, lat) if land_mask else None
+    mask = make_land_mask(lon, lat, include_antarctica=True) if land_mask else None
     jac = tangent_jacobian_fd(encoder, lon, lat, eps_km=eps, year=year, month=month)
 
     results: dict[str, float] = {}

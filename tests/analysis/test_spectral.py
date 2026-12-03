@@ -248,6 +248,48 @@ class TestSphericalHarmonicPowerSpectrum:
         res_flat = spherical_harmonic_power_spectrum(enc_flat, lmax=lmax)
         assert res_flat['spectral_entropy'] == pytest.approx(1.0, rel=1e-5)
         assert res_flat['spectral_decay_slope'] == pytest.approx(0.0, abs=1e-4)
+        assert res_flat['captured_energy_fraction'] == pytest.approx(1.0, rel=1e-4)
+
+        # Adding a huge DC offset leaves non-DC spectral_entropy and decay_slope invariant.
+        target_dc = target.copy()
+        target_dc[0] = 1e6
+        res_dc = spherical_harmonic_power_spectrum(
+            _SyntheticSpectrumEncoder(target_dc), lmax=lmax
+        )
+        assert res_dc['spectral_entropy'] == pytest.approx(
+            res_pl['spectral_entropy'], rel=1e-4
+        )
+        assert res_dc['spectral_decay_slope'] == pytest.approx(beta, rel=1e-4)
+
+        # Tiny float32 noise tail above cutoff L is ignored by spectral_decay_slope.
+        target_noisy_tail = np.zeros(lmax + 1, dtype=np.float64)
+        target_noisy_tail[1:9] = np.arange(1, 9, dtype=np.float64) ** (-1.5)
+        target_noisy_tail[9:] = 1e-10
+        res_tail = spherical_harmonic_power_spectrum(
+            _SyntheticSpectrumEncoder(target_noisy_tail), lmax=lmax
+        )
+        assert res_tail['spectral_decay_slope'] == pytest.approx(1.5, rel=1e-3)
+
+        # lmax == 1 returns 0.0 entropy (not nan from 0 / log(1)); oversample=2 detects
+        # out-of-band energy via captured_energy_fraction < 1.
+        xyz = get_model('xyz', device='cpu')
+        res_l1 = spherical_harmonic_power_spectrum(xyz, lmax=1)
+        assert res_l1['spectral_entropy'] == pytest.approx(0.0)
+        assert res_l1['captured_energy_fraction'] == pytest.approx(1.0, rel=1e-4)
+
+        high_harm = _PureHarmonicEncoder(degree=6, order=2)
+        res_os = spherical_harmonic_power_spectrum(high_harm, lmax=4, oversample=2)
+        assert res_os['l_95'] == 0
+        assert res_os['captured_energy_fraction'] == pytest.approx(0.0)
+
+        # Mixed in-band (l=2) + out-of-band (l=6) yields captured_energy_fraction ~ 0.5.
+        mixed_power = np.zeros(7, dtype=np.float64)
+        mixed_power[2] = 1.0 / 5.0
+        mixed_power[6] = 1.0 / 13.0
+        res_mix = spherical_harmonic_power_spectrum(
+            _SyntheticSpectrumEncoder(mixed_power), lmax=4, oversample=2
+        )
+        assert res_mix['captured_energy_fraction'] == pytest.approx(0.5, rel=1e-3)
 
     def test_constant_and_zero_encoders(self) -> None:
         res_const = spherical_harmonic_power_spectrum(_ConstantEncoder(2.0), lmax=6)
@@ -256,7 +298,8 @@ class TestSphericalHarmonicPowerSpectrum:
         assert res_const['l_99'] == 0
         assert math.isnan(res_const['nyquist_km_95'])
         assert math.isnan(res_const['spectral_decay_slope'])
-        assert res_const['spectral_entropy'] == pytest.approx(0.0, abs=1e-10)
+        assert math.isnan(res_const['spectral_entropy'])
+        assert math.isnan(res_const['captured_energy_fraction'])
 
         res_zero = spherical_harmonic_power_spectrum(_ConstantEncoder(0.0), lmax=6)
         assert res_zero['l_90'] == 0
@@ -265,6 +308,7 @@ class TestSphericalHarmonicPowerSpectrum:
         assert math.isnan(res_zero['nyquist_km_95'])
         assert math.isnan(res_zero['spectral_decay_slope'])
         assert math.isnan(res_zero['spectral_entropy'])
+        assert math.isnan(res_zero['captured_energy_fraction'])
 
     def test_builtin_encoders_and_normalize_and_temporal(self) -> None:
         xyz = get_model('xyz', device='cpu')
@@ -300,12 +344,16 @@ class TestSphericalHarmonicPowerSpectrum:
 
     def test_validation_errors(self) -> None:
         xyz = get_model('xyz', device='cpu')
-        with pytest.raises(ValueError, match='lmax must be at least 1'):
+        with pytest.raises(ValueError, match='lmax must be an integer >= 1'):
             spherical_harmonic_power_spectrum(xyz, lmax=0)
+        with pytest.raises(ValueError, match='oversample must be an integer >= 1'):
+            spherical_harmonic_power_spectrum(xyz, lmax=4, oversample=0)
         with pytest.raises(ValueError, match='quadrature points'):
             spherical_harmonic_power_spectrum(
                 cast(LocationEncoder, _BadRowCountEncoder()), lmax=4
             )
+        with pytest.raises(ValueError, match='finite values'):
+            spherical_harmonic_power_spectrum(_ConstantEncoder(float('nan')), lmax=2)
 
 
 class TestAlphaReQ:
@@ -315,9 +363,11 @@ class TestAlphaReQ:
 
         x_tall = _make_spectrum_matrix(eigvals, n_samples=64, n_features=12, seed=0)
         assert alpha_req(x_tall) == pytest.approx(2.25, rel=1e-10)
-        # Scale and rotation invariance.
+        # Scale (including extreme scales) and rotation invariance.
         q, _ = np.linalg.qr(np.random.default_rng(1).standard_normal((12, 12)))
         assert alpha_req(3.7 * x_tall @ q) == pytest.approx(2.25, rel=1e-10)
+        assert alpha_req(1e200 * x_tall) == pytest.approx(2.25, rel=1e-10)
+        assert alpha_req(1e-200 * x_tall) == pytest.approx(2.25, rel=1e-10)
 
         # Wide matrix (N < D) with zero null dimensions embedded in higher D.
         x_wide = _make_spectrum_matrix(eigvals[:6], n_samples=10, n_features=20, seed=2)
@@ -326,6 +376,16 @@ class TestAlphaReQ:
         # PyTorch tensor input (float32).
         t_tall = torch.from_numpy(x_tall.astype(np.float32))
         assert alpha_req(t_tall) == pytest.approx(2.25, rel=1e-4)
+
+        # Rank-bottleneck noise tail (12 signal ranks + 20 float32-noise ranks):
+        # default variance_threshold=0.999 ignores the cliff, while None includes it.
+        signal = np.arange(1, 13, dtype=np.float64) ** (-1.0)
+        noise = np.full(20, 1e-10, dtype=np.float64)
+        x_cliff = _make_spectrum_matrix(
+            np.concatenate([signal, noise]), n_samples=64, n_features=32, seed=4
+        )
+        assert alpha_req(x_cliff) == pytest.approx(1.0, rel=1e-8)
+        assert alpha_req(x_cliff, variance_threshold=None) > 5.0
 
     def test_min_rank_and_max_rank_slicing(self) -> None:
         # Piecewise power law: ranks 1..4 decay with alpha=1.0, ranks 5..10 with alpha=3.0.
@@ -356,10 +416,20 @@ class TestAlphaReQ:
             alpha_req(x2, min_rank=0)
         with pytest.raises(ValueError, match='max_rank'):
             alpha_req(x2, min_rank=3, max_rank=2)
+        with pytest.raises(ValueError, match='variance_threshold'):
+            alpha_req(x2, variance_threshold=1.5)
+        with pytest.raises(ValueError, match='variance_threshold'):
+            alpha_req(x2, variance_threshold=cast(Any, True))
         with pytest.raises(ValueError, match='2D array'):
             alpha_req(np.ones(5))
         with pytest.raises(ValueError, match='at least 2 samples'):
             alpha_req(np.ones((1, 4)))
+        with pytest.raises(ValueError, match='finite values'):
+            alpha_req(np.array([[1.0, float('nan')], [2.0, 3.0]]))
+        with pytest.raises(ValueError, match='real numeric'):
+            alpha_req(cast(Any, np.ones((4, 2), dtype=np.bool_)))
+        with pytest.raises(ValueError, match='real numeric'):
+            alpha_req(torch.ones((4, 2), dtype=torch.bool))
 
 
 class TestEffectiveRank:
@@ -392,6 +462,10 @@ class TestEffectiveRank:
         )
         assert effective_rank(x, standardize=False) < 1.02
         assert effective_rank(x, standardize=True) == pytest.approx(2.0, rel=1e-10)
+        # Scale invariance even below 1e-8.
+        assert effective_rank(x * 1e-12, standardize=True) == pytest.approx(
+            2.0, rel=1e-10
+        )
 
         const = np.full((6, 3), 0.3)
         assert math.isnan(effective_rank(const, standardize=False))
@@ -400,33 +474,73 @@ class TestEffectiveRank:
 
 class TestWeightStableRank:
     def test_exact_matrix_stable_ranks_and_filtering(self) -> None:
+        class _WeightBox(nn.Module):
+            def __init__(self, tensor: Tensor, *, param_name: str = 'weight') -> None:
+                super().__init__()
+                self.register_parameter(param_name, nn.Parameter(tensor))
+
         class _MixedModule(nn.Module):
             def __init__(self) -> None:
                 super().__init__()
                 q, _ = np.linalg.qr(np.random.default_rng(0).standard_normal((6, 6)))
-                self.ortho = nn.Parameter(torch.from_numpy(q.astype(np.float32)))
+                self.ortho = _WeightBox(torch.from_numpy(q.astype(np.float32)))
                 u = torch.tensor([[1.0], [2.0], [3.0]], dtype=torch.float32)
                 v = torch.tensor([[4.0, -1.0, 2.0]], dtype=torch.float32)
-                self.rank1 = nn.Parameter(u @ v)
-                self.diag = nn.Parameter(torch.diag(torch.tensor([2.0, 1.0, 1.0])))
-                self.zeros = nn.Parameter(torch.zeros((3, 3)))
-                # Non-2D tensors must be ignored.
+                self.rank1 = _WeightBox(u @ v, param_name='in_proj_weight')
+                self.diag = _WeightBox(torch.diag(torch.tensor([2.0, 1.0, 1.0])))
+                self.zeros = _WeightBox(torch.zeros((3, 3)))
+                # Tall (20x3) and wide (3x20) matrices hit the fast Gram eigvalsh path.
+                q_tall, _ = np.linalg.qr(
+                    np.random.default_rng(1).standard_normal((20, 3))
+                )
+                self.tall = _WeightBox(torch.from_numpy(q_tall.astype(np.float32)))
+                self.wide = _WeightBox(torch.from_numpy(q_tall.T.astype(np.float32)))
+                # Tied weight reference must be deduplicated cleanly.
+                self.tied_alias = _WeightBox(torch.zeros((2, 2)))
+                self.tied_alias.weight = self.diag.weight
+                # Excluded: empty, 1D, 3D, non-weight 2D params, Embedding, ParameterList.
+                self.empty = _WeightBox(torch.empty((0, 4)))
                 self.bias_1d = nn.Parameter(torch.ones(5))
                 self.conv_3d = nn.Parameter(torch.ones((2, 3, 4)))
+                self.rff_b = nn.Parameter(torch.randn(16, 2), requires_grad=False)
+                self.emb = nn.Embedding(32, 4)
+                self.tables = nn.ParameterList([nn.Parameter(torch.randn(32, 2))])
 
         mod = _MixedModule()
         res = weight_stable_rank(mod)
-        assert res['n_weight_matrices'] == 4
-        assert set(res['per_layer'].keys()) == {'ortho', 'rank1', 'diag', 'zeros'}
-        assert res['per_layer']['ortho'] == pytest.approx(6.0, rel=1e-5)
-        assert res['per_layer']['rank1'] == pytest.approx(1.0, rel=1e-5)
-        assert res['per_layer']['diag'] == pytest.approx(1.5, rel=1e-5)
-        assert res['per_layer']['zeros'] == 0.0
+        assert res['n_weight_matrices'] == 6
+        assert set(res['per_layer'].keys()) == {
+            'ortho.weight',
+            'rank1.in_proj_weight',
+            'diag.weight',
+            'zeros.weight',
+            'tall.weight',
+            'wide.weight',
+        }
+        assert res['per_layer']['ortho.weight'] == pytest.approx(6.0, rel=1e-5)
+        assert res['per_layer']['rank1.in_proj_weight'] == pytest.approx(1.0, rel=1e-5)
+        assert res['per_layer']['diag.weight'] == pytest.approx(1.5, rel=1e-5)
+        assert res['per_layer']['zeros.weight'] == 0.0
+        assert res['per_layer']['tall.weight'] == pytest.approx(3.0, rel=1e-5)
+        assert res['per_layer']['wide.weight'] == pytest.approx(3.0, rel=1e-5)
         assert res['min_stable_rank'] == 0.0
         assert res['max_stable_rank'] == pytest.approx(6.0, rel=1e-5)
         assert res['mean_stable_rank'] == pytest.approx(
-            (6.0 + 1.0 + 1.5 + 0.0) / 4.0, rel=1e-5
+            (6.0 + 1.0 + 1.5 + 0.0 + 3.0 + 3.0) / 6.0, rel=1e-5
         )
+
+        # Extreme float64 scales (1e200 and 1e-200) must not overflow/underflow to nan.
+        class _ScaledRootWeight(nn.Module):
+            def __init__(self, scale: float) -> None:
+                super().__init__()
+                self.weight = nn.Parameter(torch.eye(4, dtype=torch.float64) * scale)
+
+        assert weight_stable_rank(_ScaledRootWeight(1e200))['per_layer'][
+            'weight'
+        ] == pytest.approx(4.0, rel=1e-12)
+        assert weight_stable_rank(_ScaledRootWeight(1e-200))['per_layer'][
+            'weight'
+        ] == pytest.approx(4.0, rel=1e-12)
 
     def test_no_2d_matrices_and_type_error(self) -> None:
         xyz = get_model('xyz', device='cpu')
@@ -439,6 +553,12 @@ class TestWeightStableRank:
 
         with pytest.raises(TypeError, match=r'Expected an nn\.Module'):
             weight_stable_rank(cast(nn.Module, object()))
+
+        bad = nn.Linear(3, 3)
+        with torch.no_grad():
+            bad.weight[0, 0] = float('nan')
+        with pytest.raises(ValueError, match='non-finite'):
+            weight_stable_rank(bad)
 
 
 class TestHypersphericalUniformity:
@@ -511,6 +631,7 @@ class TestSpatialLocalityMetrics:
         res_xyz = spatial_locality_metrics(
             lon, lat, xyz_emb, k=5, local_km=500.0, far_km=2000.0, max_pairs=4096
         )
+        assert res_xyz['geo_knn_recall'] == pytest.approx(1.0)
         assert res_xyz['knn_geo_purity'] == pytest.approx(1.0)
         assert res_xyz['far_neighbor_rate'] == pytest.approx(0.0)
         assert res_xyz['distance_spearman_local'] == pytest.approx(1.0, abs=1e-5)
@@ -541,9 +662,10 @@ class TestSpatialLocalityMetrics:
         assert res_col['far_field_sidelobe_max'] == pytest.approx(1.0, abs=1e-6)
         assert res_col['far_neighbor_rate'] > 0.5
         assert res_col['knn_geo_purity'] < res_xyz['knn_geo_purity']
+        assert res_col['geo_knn_recall'] < res_xyz['geo_knn_recall']
 
-        # Subsampled global + KDTree near-pairs path (n_total_pairs=1770 > max_pairs=200),
-        # exercising BOTH near_pairs > max_pairs (all 5*66=330 > 200) and near_pairs <= max_pairs.
+        # Subsampled global + separate KDTree near/local queries prevent local_cos
+        # starvation even when local_km << far_km and near_pairs >> max_pairs.
         res_sub_small = spatial_locality_metrics(
             lon, lat, xyz_emb, k=5, local_km=500.0, far_km=2000.0, max_pairs=200, seed=0
         )
@@ -557,16 +679,35 @@ class TestSpatialLocalityMetrics:
         assert res_sub_mid['distance_spearman_local'] == pytest.approx(1.0, abs=1e-5)
         assert math.isfinite(res_sub_mid['far_field_sidelobe_p99'])
 
-        # Multi-chunk k-NN (> 512 points) verifies self-masking across chunk boundaries.
+        # Multi-chunk k-NN (> 512 points) verifies scale-free geo_knn_recall == 1.0,
+        # separate local_pairs query with small local_km, and exact far_field_sidelobe_max.
         lon_big, lat_big = sample_sphere_points(530, seed=5)
         xyz_big = get_model('xyz', device='cpu').encode(lon_big, lat_big)
         res_big = spatial_locality_metrics(
-            lon_big, lat_big, xyz_big, k=5, local_km=500.0, far_km=2000.0, seed=5
+            lon_big,
+            lat_big,
+            xyz_big,
+            k=5,
+            local_km=500.0,
+            far_km=5000.0,
+            max_pairs=500,
+            seed=5,
         )
+        assert res_big['geo_knn_recall'] == pytest.approx(1.0, abs=1e-6)
         assert res_big['distance_spearman_local'] == pytest.approx(1.0, abs=1e-5)
         assert res_big['distance_spearman_global'] == pytest.approx(1.0, abs=1e-5)
+        assert math.isfinite(res_big['local_to_global_kernel_ratio'])
         assert 0.0 <= res_big['knn_geo_purity'] <= 1.0
         assert 0.0 <= res_big['far_neighbor_rate'] <= 1.0
+
+        # Exact far_field_sidelobe_max detects a single antipodal collision under tiny max_pairs.
+        emb_spike = xyz_big.copy()
+        antipodal_idx = int(np.argmax(np.linalg.norm(xyz_big - xyz_big[0], axis=1)))
+        emb_spike[antipodal_idx] = emb_spike[0]
+        res_spike = spatial_locality_metrics(
+            lon_big, lat_big, emb_spike, k=5, max_pairs=256, seed=0
+        )
+        assert res_spike['far_field_sidelobe_max'] == pytest.approx(1.0, abs=1e-6)
 
     def test_empty_regimes_and_constant_embeddings_without_warnings(self) -> None:
         # All points tightly clustered (< 100 km) -> 0 far pairs.
@@ -619,13 +760,17 @@ class TestSpatialLocalityMetrics:
         emb = np.eye(3)
         with pytest.raises(ValueError, match='1D arrays'):
             spatial_locality_metrics(np.array([0.0, 10.0]), lat, emb)
+        with pytest.raises(ValueError, match='finite values'):
+            spatial_locality_metrics(np.array([0.0, float('nan'), 20.0]), lat, emb)
+        with pytest.raises(ValueError, match=r'\[-90, 90\]'):
+            spatial_locality_metrics(lon, np.array([0.0, 95.0, 20.0]), emb)
         with pytest.raises(ValueError, match='row count'):
             spatial_locality_metrics(lon, lat, np.eye(4))
-        with pytest.raises(ValueError, match='1 <= k <'):
+        with pytest.raises(ValueError, match='k must be an integer >= 1'):
             spatial_locality_metrics(lon, lat, emb, k=0)
         with pytest.raises(ValueError, match='1 <= k <'):
             spatial_locality_metrics(lon, lat, emb, k=3)
-        with pytest.raises(ValueError, match='local_km < far_km'):
+        with pytest.raises(ValueError, match='local_km must be finite and positive'):
             spatial_locality_metrics(lon, lat, emb, k=1, local_km=0.0, far_km=100.0)
         with pytest.raises(ValueError, match='local_km < far_km'):
             spatial_locality_metrics(lon, lat, emb, k=1, local_km=500.0, far_km=500.0)
@@ -642,6 +787,7 @@ class TestAnalyzeSpectralAndLocality:
             'nyquist_km_95',
             'spectral_decay_slope',
             'spectral_entropy',
+            'captured_energy_fraction',
             'alpha_req',
             'effective_rank',
             'hyperspherical_uniformity',
@@ -651,6 +797,7 @@ class TestAnalyzeSpectralAndLocality:
             'n_weight_matrices',
             'far_field_sidelobe_p99',
             'far_field_sidelobe_max',
+            'geo_knn_recall',
             'knn_geo_purity',
             'far_neighbor_rate',
             'distance_spearman_local',
@@ -683,6 +830,7 @@ class TestAnalyzeSpectralAndLocality:
         assert res_xyz['l_95'] == 1.0
         assert res_xyz['n_weight_matrices'] == 0.0
         assert math.isnan(res_xyz['mean_stable_rank'])
+        assert res_xyz['geo_knn_recall'] == pytest.approx(1.0)
         assert res_xyz['distance_spearman_global'] == pytest.approx(1.0, abs=1e-5)
 
         # Non-nn.Module duck-typed encoder also returns flat numeric summary.
@@ -696,8 +844,14 @@ class TestAnalyzeSpectralAndLocality:
 
     def test_validation_errors(self) -> None:
         xyz = get_model('xyz', device='cpu')
-        with pytest.raises(ValueError, match='n_points must be at least 2'):
+        with pytest.raises(ValueError, match='n_points must be an integer >= 2'):
             analyze_spectral_and_locality(xyz, lmax=4, n_points=1, k=1)
+        with pytest.raises(ValueError, match='1 <= k <'):
+            analyze_spectral_and_locality(xyz, lmax=4, n_points=10, k=10)
+        with pytest.raises(ValueError, match='local_km < far_km'):
+            analyze_spectral_and_locality(
+                xyz, lmax=4, n_points=10, k=2, local_km=500.0, far_km=500.0
+            )
 
 
 def test_top_level_exports() -> None:
