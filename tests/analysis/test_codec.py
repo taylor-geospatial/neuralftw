@@ -680,6 +680,8 @@ class TestGeodesicSplineDensity:
 
 
 def test_module_exports() -> None:
+    import neuralftw.analysis as analysis_mod
+
     assert codec_mod.__all__ == (
         'analyze_quantization_drift',
         'embedding_quantization_drift',
@@ -687,3 +689,6 @@ def test_module_exports() -> None:
         'linear_cka',
         'rate_resolution_metrics',
     )
+    for name in codec_mod.__all__:
+        assert name in analysis_mod.__all__
+        assert getattr(analysis_mod, name) is getattr(codec_mod, name)

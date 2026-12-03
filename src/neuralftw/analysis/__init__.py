@@ -1,8 +1,26 @@
 # Copyright (c) Taylor Geospatial. All rights reserved.
 # Licensed under the MIT License.
 
-"""Spatial statistics, implicit resolution, intrinsic dimension, and profiling."""
+"""Spatial statistics, geometry, spectral, codec, and profiling analysis."""
 
+from .codec import (
+    analyze_quantization_drift,
+    embedding_quantization_drift,
+    geodesic_spline_density,
+    linear_cka,
+    rate_resolution_metrics,
+)
+from .geometry import (
+    ad_fd_jacobian_discrepancy,
+    analyze_geometry,
+    antimeridian_seam_discontinuity,
+    directional_isotropy_ratio,
+    multiscale_roughness,
+    polar_pinching_ratio,
+    pullback_metric_stats,
+    tangent_jacobian_autograd,
+    tangent_jacobian_fd,
+)
 from .intrinsic_dim import (
     SUPPORTED_ESTIMATORS,
     analyze_intrinsic_dimension,
@@ -33,6 +51,15 @@ from .profile import (
     resolve_backends,
     resolve_profile_models,
 )
+from .spectral import (
+    alpha_req,
+    analyze_spectral_and_locality,
+    effective_rank,
+    hyperspherical_uniformity,
+    spatial_locality_metrics,
+    spherical_harmonic_power_spectrum,
+    weight_stable_rank,
+)
 from .variogram import (
     EARTH_RADIUS_KM,
     KM_PER_DEGREE,
@@ -57,24 +84,45 @@ __all__ = (
     'SUPPORTED_ESTIMATORS',
     'TORCH_BACKENDS',
     'ProfileResult',
+    'ad_fd_jacobian_discrepancy',
+    'alpha_req',
+    'analyze_geometry',
     'analyze_implicit_resolution',
     'analyze_intrinsic_dimension',
+    'analyze_quantization_drift',
+    'analyze_spectral_and_locality',
+    'antimeridian_seam_discontinuity',
     'append_profile_rows_atomic',
     'detect_hardware_name',
+    'directional_isotropy_ratio',
+    'effective_rank',
+    'embedding_quantization_drift',
     'empirical_semivariogram',
     'estimate_intrinsic_dimension',
     'format_profile_table',
     'generate_equal_area_grid',
     'geodesic_offset',
+    'geodesic_spline_density',
     'half_sill_distance',
+    'hyperspherical_uniformity',
     'is_backend_supported',
     'is_streaming_product_preset',
+    'linear_cka',
     'measure_flops_per_coord',
+    'multiscale_roughness',
     'participation_ratio',
+    'polar_pinching_ratio',
     'probe_max_batch_size',
     'profile_models',
     'profile_single_backend',
+    'pullback_metric_stats',
+    'rate_resolution_metrics',
     'resolve_backends',
     'resolve_profile_models',
     'sample_sphere_points',
+    'spatial_locality_metrics',
+    'spherical_harmonic_power_spectrum',
+    'tangent_jacobian_autograd',
+    'tangent_jacobian_fd',
+    'weight_stable_rank',
 )

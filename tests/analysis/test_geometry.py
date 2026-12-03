@@ -506,3 +506,12 @@ class TestAnalyzeGeometry:
             analyze_geometry(enc, eps_km=0.0)
         with pytest.raises(ValueError, match='roughness_radius_km'):
             analyze_geometry(enc, roughness_radius_km=-5.0)
+
+
+def test_top_level_exports() -> None:
+    import neuralftw.analysis as analysis_mod
+    import neuralftw.analysis.geometry as geom_mod
+
+    for name in geom_mod.__all__:
+        assert name in analysis_mod.__all__
+        assert getattr(analysis_mod, name) is getattr(geom_mod, name)

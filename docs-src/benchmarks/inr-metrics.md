@@ -21,8 +21,8 @@ NeuralFTW's `neuralftw.analysis` package pairs three existing spatial-diagnostic
 | **1. Pullback Metric** | `local_lipschitz_median`, `anisotropy_median`, `area_distortion_median`, `dirichlet_energy`, `spatial_adaptivity_index` | How hard and unevenly the rubber map sheet stretches locally, and whether land gets finer stretch than ocean. | Task-dependent `local_lipschitz`; `anisotropy` near `1.0`; `spatial_adaptivity_index > 1.0` for land-focused encoders. | Black-box (`FD`) / PyTorch (`autograd`) | Hyung et al. (2024); Spectral-GS (2025); NeuRBF (2023); FLAIR (2026); NeST-Splatting (2025); McGinnis et al. (ICLR 2026) |
 | **2. SH Spectrum** | `l_90`, `l_95`, `l_99`, `nyquist_km_95`, `spectral_decay_slope`, `spectral_entropy` | Bass-vs-treble equalizer on the globe: where 95% of spatial energy ends and how smoothly detail rolls off. | Higher `l_95` (smaller `nyquist_km_95`) for fine tasks; moderate positive decay slope; higher `spectral_entropy` = multi-scale coverage. | Black-box | BACON (2022); WIRE (2023); FINER (2024); Shi et al. (2024); Rußwurm et al. (2024); Spectral-GS (2025) |
 | **3. Spherical Topology** | `seam_jump_ratio`, `polar_magnification_ratio`, `polar_anisotropy_ratio`, `ew_ns_ratio` | Whether the globe wallpaper tears at $\pm 180^\circ$ or pinches east-west near the poles. | All four ratios near `1.0` (seam/pole invariant and directionally isotropic). | Black-box | Rußwurm et al. (2024) |
-| **4. Smoothness & Derivatives** | `ad_fd_jacobian_discrepancy`, `local_roughness_ratio`, `laplacian_norm_median`, `curvature_to_gradient_ratio` | Smooth silk vs. crumpled foil: whether autodiff slopes match macroscopic slopes and whether sub-grid ripples alias. | `ad_fd_jacobian_discrepancy` near `0.0` at small $\epsilon$; low `local_roughness_ratio` and controlled `curvature_to_gradient_ratio`. | PyTorch (`ad_fd`) / Black-box (`roughness`) | Chetan et al. (2025); Zip-NeRF (2023); Mip-Splatting (2024); Analytic-Splatting (2024) |
-| **5. Spectrum Rank & Uniformity** | `alpha_req`, `effective_rank`, `weight_stable_rank`, `hyperspherical_uniformity` | How many crayons out of $D$ are actively used, whether MLP weights collapse in rank, and how evenly points tile the hypersphere. | `alpha_req` near `1.0–2.0`; higher `effective_rank` & `weight_stable_rank`; more negative `hyperspherical_uniformity`. | Black-box / PyTorch (`weight_stable_rank`) | Agrawal et al. (2022); RankMe (2023); Hyung et al. (2024); McGinnis et al. (ICML 2026); Wang & Isola (2020) |
+| **4. Smoothness & Derivatives** | `ad_fd_discrepancy` (`mean_discrepancy`), `local_roughness_ratio`, `laplacian_norm_median`, `curvature_to_gradient_ratio` | Smooth silk vs. crumpled foil: whether autodiff slopes match macroscopic slopes and whether sub-grid ripples alias. | `ad_fd_discrepancy` near `0.0` at small $\epsilon$; low `local_roughness_ratio` and controlled `curvature_to_gradient_ratio`. | PyTorch (`ad_fd`) / Black-box (`roughness`) | Chetan et al. (2025); Zip-NeRF (2023); Mip-Splatting (2024); Analytic-Splatting (2024) |
+| **5. Spectrum Rank & Uniformity** | `alpha_req`, `effective_rank`, `mean_stable_rank` (`weight_stable_rank`), `hyperspherical_uniformity` | How many crayons out of $D$ are actively used, whether MLP weights collapse in rank, and how evenly points tile the hypersphere. | `alpha_req` near `1.0–2.0`; higher `effective_rank` & `mean_stable_rank`; more negative `hyperspherical_uniformity`. | Black-box / PyTorch (`weight_stable_rank`) | Agrawal et al. (2022); RankMe (2023); Hyung et al. (2024); McGinnis et al. (ICML 2026); Wang & Isola (2020) |
 | **6. Spatial Locality** | `far_field_sidelobe_p99`, `knn_geo_purity`, `far_neighbor_rate`, `distance_spearman_local`, `local_to_global_kernel_ratio` | Clean local spotlight vs. hall-of-mirrors doppelgänger coordinates caused by periodic aliasing or hash collisions. | Low `far_field_sidelobe_p99` & `far_neighbor_rate`; high `knn_geo_purity`, `distance_spearman_local`, and `local_to_global_kernel_ratio`. | Black-box | Instant-NGP (2022); NeuRBF (2023); FLAIR (2026); MLP-Splatting (2026) |
 | **7. Codec & Splines** | `linear_cka`, `cosine_p05`, `knn_overlap_at_k`, `bits_per_harmonic_dof`, `bits_per_resolved_cell`, `relu_transitions_per_1000km`, `turning_points_per_1000km` | Storage efficiency (bits per resolved feature), geometric fidelity after quantization, and origami crease density along transects. | `linear_cka`, `cosine_p05`, `knn_overlap_at_k` near `1.0`; lower bits per DoF/cell; higher `score_per_mib`; task-appropriate spline density. | Black-box / PyTorch (`relu_transitions`) | Kim & Fridovich-Keil (2025); MoRIC (2025); TINC (2023); SplineCam (2023); Kornblith et al. (2019) |
 
@@ -70,12 +70,12 @@ Let $\sigma_1(x) \ge \sigma_2(x) \ge 0$ be the singular values of $J(x)$ (equiva
 ### Example
 
 ```python
-from neuralftw.analysis.geometry import (
+from neuralftw.analysis import (
     analyze_geometry,
     pullback_metric_stats,
+    sample_sphere_points,
     tangent_jacobian_fd,
 )
-from neuralftw.analysis.variogram import sample_sphere_points
 from neuralftw.models import get_model
 
 encoder = get_model('satclip', device='cpu')
@@ -116,18 +116,18 @@ Summing across orders $m$ and channels $d$ yields the **rotation-invariant angul
 
 $$C_\ell = \frac{1}{2\ell + 1} \sum_{m=-\ell}^{\ell} \sum_{d=1}^{D} \left|a_{\ell m}^{(d)}\right|^2, \qquad \ell = 0, 1, \dots, \ell_{\max}.$$
 
-From $\{C_\ell\}$, the function derives:
+From $\{C_\ell\}$ and the Parseval degree energy $E_\ell = (2\ell + 1) C_\ell = \sum_{m=-\ell}^{\ell} \sum_{d=1}^{D} \left|a_{\ell m}^{(d)}\right|^2$, the function derives:
 
-- **Effective spherical bandwidth (`l_90`, `l_95`, `l_99`):** smallest non-DC degree $L \ge 1$ capturing fraction $q \in \{0.90, 0.95, 0.99\}$ of total non-DC energy (returning `0` if total non-DC energy is zero):
+- **Effective spherical bandwidth (`l_90`, `l_95`, `l_99`):** smallest non-DC degree $L \ge 1$ capturing fraction $q \in \{0.90, 0.95, 0.99\}$ of total non-DC Parseval degree energy (returning `0` if total non-DC energy is zero):
 
-  $$\ell_q = \min\left\{L \ge 1 : \frac{\sum_{\ell=1}^{L} C_\ell}{\sum_{\ell=1}^{\ell_{\max}} C_\ell} \ge q\right\}.$$
+  $$\ell_q = \min\left\{L \ge 1 : \frac{\sum_{\ell=1}^{L} E_\ell}{\sum_{\ell=1}^{\ell_{\max}} E_\ell} \ge q\right\}.$$
 
 - **Effective Nyquist resolution (`nyquist_km_95`):** half-wavelength on Earth corresponding to $\ell_{95}$ (`NaN` if $\ell_{95} = 0$):
 
   $$h_{\text{Nyquist}, 95} = \frac{\pi R}{\ell_{95}}.$$
 
 - **Spectral decay slope (`spectral_decay_slope`):** power-law decay exponent $\beta$ estimated by ordinary least squares on $\ln C_\ell \approx c - \beta \ln \ell$ across positive bins with $\ell \ge 1$. Larger $\beta$ indicates stronger low-frequency bias; smaller $\beta$ indicates flatter, higher-frequency spectra.
-- **Normalized spectral entropy (`spectral_entropy`):** Shannon entropy of the normalized degree energy distribution $p_\ell = C_\ell / \sum_{k=0}^{\ell_{\max}} C_k$ scaled to $[0, 1]$ (paralleling covariance spectral entropy in Spectral-GS, 2025):
+- **Normalized spectral entropy (`spectral_entropy`):** Shannon entropy of the normalized angular power distribution $p_\ell = C_\ell / \sum_{k=0}^{\ell_{\max}} C_k$ scaled to $[0, 1]$ (paralleling covariance spectral entropy in Spectral-GS, 2025):
 
   $$H_{\text{spec}} = -\frac{1}{\ln(\ell_{\max} + 1)} \sum_{\ell=0}^{\ell_{\max}} p_\ell \ln p_\ell \in [0, 1].$$
 
@@ -136,7 +136,7 @@ Setting `normalize=True` L2-normalizes embeddings before projection so $C_\ell$ 
 ### Example
 
 ```python
-from neuralftw.analysis.spectral import spherical_harmonic_power_spectrum
+from neuralftw.analysis import spherical_harmonic_power_spectrum
 from neuralftw.models import get_model
 
 encoder = get_model('satclip', device='cpu')
@@ -187,13 +187,13 @@ Implemented in [`src/neuralftw/analysis/geometry.py`](https://github.com/taylor-
 ### Example
 
 ```python
-from neuralftw.analysis.geometry import (
+from neuralftw.analysis import (
     antimeridian_seam_discontinuity,
     directional_isotropy_ratio,
     polar_pinching_ratio,
+    sample_sphere_points,
     tangent_jacobian_fd,
 )
-from neuralftw.analysis.variogram import sample_sphere_points
 from neuralftw.models import get_model
 
 encoder = get_model('satclip', device='cpu')
@@ -251,11 +251,11 @@ Implemented in [`src/neuralftw/analysis/geometry.py`](https://github.com/taylor-
 ### Example
 
 ```python
-from neuralftw.analysis.geometry import (
+from neuralftw.analysis import (
     ad_fd_jacobian_discrepancy,
     multiscale_roughness,
+    sample_sphere_points,
 )
-from neuralftw.analysis.variogram import sample_sphere_points
 from neuralftw.models import get_model
 
 encoder = get_model('satclip', device='cpu')
@@ -291,7 +291,7 @@ Implemented in [`src/neuralftw/analysis/spectral.py`](https://github.com/taylor-
 
 ### Mathematical Definition
 
-Given an embedding matrix $Z \in \mathbb{R}^{N \times D}$ (converted to float64 and column-centered to $\tilde{Z} = Z - \bar{Z}$), let $\lambda_1 \ge \lambda_2 \ge \dots \ge \lambda_r > 0$ be the positive eigenvalues of the sample covariance matrix $\Sigma = \frac{1}{N - 1}\tilde{Z}^\top \tilde{Z}$ (or correlation matrix when `standardize=True` in `effective_rank`):
+Given an embedding matrix $Z \in \mathbb{R}^{N \times D}$ (converted to float64 and column-centered to $\tilde{Z} = Z - \bar{Z}$), let $\lambda_1 \ge \lambda_2 \ge \dots \ge \lambda_r > 0$ be the positive eigenvalues of the centered covariance matrix $\Sigma = \frac{1}{N}\tilde{Z}^\top \tilde{Z}$ (or standardized correlation matrix across columns with $\text{std} > 10^{-8}$ when `standardize=True` in `effective_rank`):
 
 - **$\alpha$-ReQ eigenspectrum power-law decay (`alpha_req`, Agrawal et al., 2022).** Fits a power law $\lambda_k \propto k^{-\alpha}$ over rank indices $k \in [\text{min\_rank}, \text{max\_rank}]$ via OLS in log-log space (returning `NaN` if fewer than 2 positive eigenvalues exist):
 
@@ -320,13 +320,13 @@ Given an embedding matrix $Z \in \mathbb{R}^{N \times D}$ (converted to float64 
 ### Example
 
 ```python
-from neuralftw.analysis.spectral import (
+from neuralftw.analysis import (
     alpha_req,
     effective_rank,
     hyperspherical_uniformity,
+    sample_sphere_points,
     weight_stable_rank,
 )
-from neuralftw.analysis.variogram import sample_sphere_points
 from neuralftw.models import get_model
 
 encoder = get_model('satclip', device='cpu')
@@ -377,11 +377,11 @@ For distance thresholds $d_{\text{local}}$ (default `500.0` km) and $d_{\text{fa
 ### Example
 
 ```python
-from neuralftw.analysis.spectral import (
+from neuralftw.analysis import (
     analyze_spectral_and_locality,
+    sample_sphere_points,
     spatial_locality_metrics,
 )
-from neuralftw.analysis.variogram import sample_sphere_points
 from neuralftw.models import get_model
 
 encoder = get_model('satclip', device='cpu')
@@ -398,7 +398,7 @@ print(
 
 # Combined spectral, rank, uniformity, and locality diagnostic bundle
 bundle = analyze_spectral_and_locality(encoder, lmax=32, n_points=512, seed=0)
-print(f'l_95={bundle["l_95"]}, RankMe={bundle["effective_rank"]:.2f}')
+print(f'l_95={bundle["l_95"]:.0f}, RankMe={bundle["effective_rank"]:.2f}')
 ```
 
 ---
@@ -438,7 +438,7 @@ Implemented in [`src/neuralftw/analysis/codec.py`](https://github.com/taylor-geo
   Here $(\ell_{95} + 1)^2$ is the exact number of real spherical-harmonic basis functions up to degree $\ell_{95}$, and $4\pi R^2 / (\pi h_{1/2}^2)$ counts non-overlapping disks of radius `half_sill_km` tiling Earth's surface. Any omitted input (`None` or non-positive resolution) yields `None` for the corresponding metric.
 
 - **1D geodesic spline density (`geodesic_spline_density`, SplineCam 1D slice, Humayun et al., 2023).** Samples `n_transects` (default `8`) random great-circle arcs of length $L_{\text{arc}}$ (`arc_km=2000.0`) at `steps_per_transect` (`256`) uniformly spaced points $x_0, \dots, x_{M-1}$:
-  - **Piecewise-linear activation transitions (PyTorch CPWL models):** registers forward hooks on `nn.ReLU`, `nn.LeakyReLU`, and `nn.PReLU` modules (`n_cpwl_modules`), records the concatenated binary sign code $\mathbf{s}(x_t) = \mathbf{1}[a(x_t) > 0]$, and counts adjacent sign-pattern changes normalized per $1{,}000\text{ km}$ (`relu_transitions_per_1000km`, or `None` when `n_cpwl_modules == 0`).
+  - **Piecewise-linear activation transitions (PyTorch CPWL models):** registers forward pre-hooks on `nn.ReLU`, `nn.LeakyReLU`, and `nn.PReLU` modules (`n_cpwl_modules`), records the concatenated binary sign code $\mathbf{s}(x_t) = \mathbf{1}[a(x_t) > 0]$, and counts adjacent sign-pattern changes normalized per $1{,}000\text{ km}$ (`relu_transitions_per_1000km`, or `None` when `n_cpwl_modules == 0`).
   - **Black-box output turning-point density (`turning_points_per_1000km`):** works on *every* encoder (SIREN, GELU, hash-grid, ONNX) by counting slope sign reversals $\operatorname{sign}(\Delta f_d(x_t)) \ne \operatorname{sign}(\Delta f_d(x_{t-1}))$ averaged across active channels and normalized per $1{,}000\text{ km}$.
   - **Geodesic total variation (`total_variation_per_1000km`):** mean embedding path length per $1{,}000\text{ km}$,
 
@@ -447,7 +447,7 @@ Implemented in [`src/neuralftw/analysis/codec.py`](https://github.com/taylor-geo
 ### Example
 
 ```python
-from neuralftw.analysis.codec import (
+from neuralftw.analysis import (
     analyze_quantization_drift,
     geodesic_spline_density,
     rate_resolution_metrics,
@@ -469,7 +469,7 @@ print(
 
 # Rate-resolution efficiency from disk footprint + l_95 + half-sill distance
 rate = rate_resolution_metrics(
-    disk_mib=36.20, l_95=31, half_sill_km=138.8, downstream_score=0.61
+    disk_mib=36.20, l_95=46, half_sill_km=138.8, downstream_score=0.61
 )
 print(
     f'bits/SH DoF={rate["bits_per_harmonic_dof"]:.0f}, '
@@ -478,7 +478,7 @@ print(
 )
 
 # ONNX FP32 vs. FP16 / INT8 / INT4 quantization geometry drift
-drift_rows = analyze_quantization_drift('satclip-vit16-l40', n_points=512, k=10)
+drift_rows = analyze_quantization_drift('satclip', n_points=512, k=10)
 for row in drift_rows:
     print(
         f'{row["precision"]}: {row["compression_ratio"]:.2f}x, '
@@ -492,16 +492,50 @@ for row in drift_rows:
 
 ## Lightweight MPS Sanity Check
 
-!!! note "Pending MPS Verification Run"
-    The table below reserves space for a lightweight Apple Silicon (`mps`) verification sweep across representative architectures (analytic spherical baselines, spherical-harmonic SIREN, multi-scale RFF+ReLU, and hybrid hash-grid encoders) and will be populated once the full `neuralftw.analysis` integration run completes.
+We ran all seven metric families on Apple Silicon (`device='mps'`) across nine lightweight encoders spanning every major architectural category: analytic baselines (`xyz`, `sincos`, `sh40`, `nerf`), spherical-harmonic SIREN (`satclip-vit16-l10`), sin/cos and multi-scale RFF ReLU MLPs (`sinr`, `csp-inat`, `geoclip`), and a hybrid spherical hash-grid INR (`nerf-earth-hashgrid-depth4`), plus ONNX quantization drift and rate-resolution efficiency (`device='cpu'`, `num_threads=4`, `n_points=512`, `k=10`).
+All nine PyTorch encoders executed cleanly on MPS including double-backward `tangent_jacobian_autograd` (`include_autograd=True`).
 
-| Model | Architecture | Local Lipschitz (med / km) | Anisotropy (med) | Seam Jump | Polar Mag | $\ell_{95}$ | $\alpha$-ReQ | RankMe | Far-Field $p_{99}$ | Turning Pts / 1,000 km |
+- **Protocol:** `analyze_geometry(enc, n_points=256, eps_km=10.0, roughness_radius_km=10.0, include_autograd=True, land_mask=True, seed=0)`, `analyze_spectral_and_locality(enc, lmax=48, n_points=1024, k=10, local_km=500.0, far_km=2000.0, seed=0)`, and `geodesic_spline_density(enc, n_transects=8, steps_per_transect=256, arc_km=2000.0, seed=0)`. Full raw columns are saved in [`results/inr_metrics_mps_sample.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/inr_metrics_mps_sample.csv) and [`results/inr_quantization_drift_sample.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/inr_quantization_drift_sample.csv).
+
+### Geometry, Spectral, Locality, and Spline Metrics (`device='mps'`)
+
+| Model | Architecture | Local Lipschitz (med / km) | Anisotropy (med) | SAI (land/ocean) | Seam Jump | Polar Mag | AD-FD | $\ell_{95}$ | $\alpha$-ReQ | RankMe | Unif. | Far-Field $p_{99}$ | ReLU Trans / 1k km | Turning Pts / 1k km |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `xyz` | Analytic 3D unit vector | 0.00016 | 1.00 | 1.00 | 1.00 | 1.00 | 0.0008 | 1 | 0.05 | 3.00 | -2.08 | 0.927 | — | 0.1 |
+| `sincos` | Analytic planar sin/cos | 0.00019 | 1.19 | 0.93 | 1.00 | 5.44 | 0.0007 | 3 | 1.39 | 3.31 | -1.68 | 0.958 | — | 0.1 |
+| `sh40` | Analytic SH ($L=40$) | 0.04106 | 1.10 | 0.99 | 1.00 | 1.28 | 0.0015 | 39 | 1.20 | 622.35 | -3.96 | 0.127 | — | 1.3 |
+| `nerf` | Analytic NeRF PE | 0.35909 | 1.25 | 1.01 | 0.74 | 1.03 | 0.7478 | 47 | 0.38 | 90.13 | -3.91 | 0.249 | — | 28.8 |
+| `satclip-vit16-l10` | SH ($L=10$) + SIREN | 0.02718 | 1.60 | 1.55 | 0.89 | 1.01 | 0.0022 | 15 | 2.43 | 23.04 | -2.06 | 0.827 | — | 0.7 |
+| `sinr` | Sin/Cos + Residual ReLU | 0.01164 | 2.73 | 0.78 | 0.73 | 2.89 | 0.0176 | 7 | 2.20 | 5.12 | -2.05 | 0.906 | 79.9 | 0.9 |
+| `csp-inat` | Multiscale sin/cos + ReLU | 0.00390 | 4.38 | 0.85 | 801.40 | 2.14 | 0.0287 | 5 | 5.30 | 1.53 | -0.02 | 1.000 | 8.0 | 0.4 |
+| `geoclip` | Multi-scale RFF + ReLU | 0.01233 | 1.19 | 1.00 | 2.15 | 1.04 | 0.4645 | 46 | 1.27 | 179.61 | -3.20 | 0.434 | 127.5 | 75.8 |
+| `nerf-earth-hashgrid-depth4` | Spherical Hash Grid + SIREN | 0.00094 | 1.90 | 2.49 | 0.63 | 0.77 | 0.0929 | 7 | 3.54 | 17.01 | -2.44 | 0.859 | — | 23.1 |
+
+### ONNX Quantization Drift & Rate-Resolution (`device='cpu'`, `num_threads=4`, `n_points=512`)
+
+Joining `analyze_quantization_drift` against the measured $\ell_{95}$ above and `half_sill_km` from [`results/implicit_resolution.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/implicit_resolution.csv) (`1267.6`, `1724.2`, and `1536.2 km` respectively):
+
+| Model | Precision | Disk (MiB) | Compression | Cosine Mean | Cosine $p_{05}$ | Rel. $L_2$ Err | Linear CKA | kNN@10 | Bits / SH DoF | Bits / Cell |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `xyz` | Analytic 3D unit vector | — | — | — | — | — | — | — | — | — |
-| `sh40` | Analytic SH ($L=40$) | — | — | — | — | — | — | — | — | — |
-| `satclip` | SH + SIREN | — | — | — | — | — | — | — | — | — |
-| `geoclip` | Multi-scale RFF + ReLU | — | — | — | — | — | — | — | — | — |
-| `nerf-earth-hashgrid-depth4` | Spherical Hash Grid + SIREN | — | — | — | — | — | — | — | — | — |
+| `satclip-vit16-l10` | `fp32` | 2.04 | 1.00× | 1.000000 | 1.000000 | 0.000000 | 1.000000 | 1.000 | 66,793 | 169,216 |
+| `satclip-vit16-l10` | `fp16` | 1.23 | 1.66× | 1.000000 | 1.000000 | 0.000281 | 1.000000 | 1.000 | 40,295 | 102,084 |
+| `satclip-vit16-l10` | `int8` | 0.87 | 2.34× | 0.999996 | 0.999994 | 0.002931 | 0.999999 | 0.998 | 28,544 | 72,315 |
+| `satclip-vit16-l10` | `int4` | 0.72 | 2.82× | 0.999083 | 0.998827 | 0.042608 | 0.999796 | 0.979 | 23,648 | 59,911 |
+| `sinr` | `fp32` | 2.08 | 1.00× | 1.000000 | 1.000000 | 0.000000 | 1.000000 | 1.000 | 273,072 | 319,988 |
+| `sinr` | `fp16` | 1.05 | 1.98× | 1.000000 | 1.000000 | 0.000343 | 1.000000 | 0.999 | 138,223 | 161,971 |
+| `sinr` | `int8` | 0.58 | 3.60× | 0.999870 | 0.999622 | 0.011940 | 0.999988 | 0.987 | 75,911 | 88,952 |
+| `sinr` | `int4` | 0.38 | 5.48× | 0.975937 | 0.913975 | 0.149523 | 0.998777 | 0.867 | 49,797 | 58,352 |
+| `nerf-earth-hashgrid-depth4` | `fp32` | 7.36 | 1.00× | 1.000000 | 1.000000 | 0.000000 | 1.000000 | 1.000 | 964,955 | 897,660 |
+| `nerf-earth-hashgrid-depth4` | `fp16` | 4.09 | 1.80× | 0.999999 | 0.999996 | 0.001351 | 1.000000 | 1.000 | 535,577 | 498,226 |
+| `nerf-earth-hashgrid-depth4` | `int8` | 2.50 | 2.94× | 0.999806 | 0.999393 | 0.017286 | 0.999973 | 0.997 | 328,130 | 305,247 |
+| `nerf-earth-hashgrid-depth4` | `int4` | 1.84 | 4.00× | 0.957994 | 0.870108 | 0.263323 | 0.989113 | 0.971 | 241,205 | 224,384 |
+
+### Key Takeaways
+
+- **Spherical topology defects stand out immediately.** `xyz` matches exact analytical theory ($L = 1 / R = 0.000157/\text{km}$, anisotropy `1.00`, seam `1.00`, polar magnification `1.00`, $\ell_{95} = 1$). Planar `sincos` exhibits `5.44×` polar magnification and anisotropy; `sinr` inherits `2.89×` polar pinching; `geoclip` shows a `2.15×` EqualEarth antimeridian jump; and `csp-inat` suffers an `801.4×` seam tear at $\pm 180^\circ$ from non-periodic multiscale degree encodings. Even `sh40`'s `1.28×` polar magnification reflects SatCLIP's extra $\pi$ weight on zonal ($m=0$) harmonics.
+- **Spatial adaptivity and derivative fidelity separate smooth MLPs from hybrid hash grids.** Analytic baselines sit at `SAI ≈ 1.00`, whereas satellite- and land-trained encoders allocate `1.55×` (`satclip-vit16-l10`) to `2.49×` (`nerf-earth-hashgrid-depth4`) higher local Lipschitz sensitivity over land than ocean. On `ad_fd_discrepancy`, $C^\infty$-smooth `satclip-vit16-l10` stays near zero (`0.0022`), while `nerf-earth-hashgrid-depth4` jumps `42×` higher (`0.0929`, with `23.1` turning points / 1,000 km) due to trilinear hash-grid creases, and high-frequency `geoclip` (`0.4645`, `127.5` ReLU transitions and `75.8` turning points / 1,000 km) and `nerf` (`0.7478`) alias strongly across 10 km steps.
+- **Spectral bandwidth, rank, and uniformity diagnose collapse cleanly.** Effective bandwidth orders strictly as `xyz` ($\ell_{95}=1$) $<$ `sh40` ($39$, resolving its exact $L=40$ cutoff at $\ell_{99}=40$) $<$ `geoclip` ($46$) $<$ `nerf` ($47$). `geoclip` sits squarely inside the healthy $\alpha$-ReQ band (`1.27`, `RankMe = 179.6`, `uniformity = -3.20`), whereas `csp-inat` confirms severe dimensional and hyperspherical collapse (`alpha_req = 5.30`, `RankMe = 1.53`, `uniformity = -0.02`, `far_field_sidelobe_p99 = 1.000`).
+- **Tail cosine and kNN overlap catch `int4` quantization drift that CKA alone hides.** Across all three ONNX models, `fp16` and `int8` remain nearly lossless (`CKA >= 0.99997`, `kNN@10 >= 0.987`, strict monotonic drift ordering `fp16 < int8 < int4`). At `int4`, `satclip-vit16-l10` stays tight (`cos_p05 = 0.9988`, `kNN@10 = 0.979`, `23.6k bits/SH DoF`), whereas `sinr` drops `kNN@10` to `0.867` (`cos_p05 = 0.914`) despite `CKA = 0.9988`, and `nerf-earth-hashgrid-depth4` shows the expected 4-bit hash-table sensitivity (`rel_l2 = 0.263`, `cos_p05 = 0.870`).
 
 ---
 

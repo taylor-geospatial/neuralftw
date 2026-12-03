@@ -698,3 +698,12 @@ class TestAnalyzeSpectralAndLocality:
         xyz = get_model('xyz', device='cpu')
         with pytest.raises(ValueError, match='n_points must be at least 2'):
             analyze_spectral_and_locality(xyz, lmax=4, n_points=1, k=1)
+
+
+def test_top_level_exports() -> None:
+    import neuralftw.analysis as analysis_mod
+    import neuralftw.analysis.spectral as spectral_mod
+
+    for name in spectral_mod.__all__:
+        assert name in analysis_mod.__all__
+        assert getattr(analysis_mod, name) is getattr(spectral_mod, name)
