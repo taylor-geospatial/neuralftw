@@ -841,8 +841,9 @@ def _cleanup_device(device: torch.device) -> None:
     """Release cached tensors and allocator pools between models."""
     gc.collect()
     if device.type == 'cuda':
-        torch.cuda.synchronize(device)
-        torch.cuda.empty_cache()
+        with contextlib.suppress(RuntimeError):
+            torch.cuda.synchronize(device)
+            torch.cuda.empty_cache()
     elif device.type == 'mps':
         torch.mps.synchronize()
         empty_fn = getattr(torch.mps, 'empty_cache', None)
@@ -914,8 +915,12 @@ def probe_max_batch_size(
         cap = min(max_batch_cap, max(1, budget // bytes_per_row))
 
     device = encoder.device
+    sticky_cuda_error = False
 
     def _try_batch(bsz: int) -> bool:
+        nonlocal sticky_cuda_error
+        if sticky_cuda_error:
+            return False
         try:
             if is_onnx:
                 lon_p, lat_p = _sample_coords(bsz, seed=seed)
@@ -931,9 +936,20 @@ def probe_max_batch_size(
                 _sync_device(device)
                 del out_t, coords_p
             return True
-        except Exception:  # noqa: BLE001
+        except Exception as err:  # noqa: BLE001
             # Treat CUDA OOM and ORT BFC arena allocation failures as upper bounds.
-            _cleanup_device(device)
+            # On sticky CUDA faults (e.g. ORT 32-bit int Gemm overflow on 96GB GPUs),
+            # stop probing immediately instead of reusing a poisoned CUDA context.
+            msg = str(err).lower()
+            if (
+                'illegal memory access' in msg
+                or 'device-side assert' in msg
+                or 'cuda failure 700' in msg
+                or 'cublas failure' in msg
+            ):
+                sticky_cuda_error = True
+            else:
+                _cleanup_device(device)
             return False
 
     cur = min(start_batch, cap)
@@ -964,14 +980,17 @@ def probe_max_batch_size(
             _cleanup_device(device)
             return lo, True
 
-    for _ in range(search_steps):
-        mid = (lo + hi) // 2
-        if mid <= lo:
-            break
-        if _try_batch(mid):
-            lo = mid
-        else:
-            hi = mid
+    if not sticky_cuda_error:
+        for _ in range(search_steps):
+            mid = (lo + hi) // 2
+            if mid <= lo:
+                break
+            if _try_batch(mid):
+                lo = mid
+            else:
+                hi = mid
+                if sticky_cuda_error:
+                    break
 
     _cleanup_device(device)
     return lo, False

@@ -774,6 +774,65 @@ class TestFlopsAndMetrics:
             _CappedEncoder(0), start_batch=4, max_batch_cap=16
         ) == (0, False)
 
+        # Sticky CUDA fault (e.g. ORT 32-bit int Gemm overflow) stops probing cleanly
+        class _StickyFaultEncoder(LocationEncoder):
+            name = 'sticky'
+            embed_dim = 4
+
+            def __init__(self, fault_above: int) -> None:
+                super().__init__(device='cpu')
+                self.fault_above = fault_above
+                self.calls: list[int] = []
+
+            def forward(
+                self,
+                coords: Tensor,
+                year: Tensor | None = None,
+                month: Tensor | None = None,
+            ) -> Tensor:
+                self.calls.append(coords.shape[0])
+                if coords.shape[0] > self.fault_above:
+                    raise RuntimeError('CUDA failure 700: illegal memory access')
+                return torch.zeros((coords.shape[0], 4), dtype=torch.float32)
+
+        # Sticky fault during doubling skips bisection immediately
+        sticky_dbl = _StickyFaultEncoder(16)
+        assert probe_max_batch_size(
+            sticky_dbl, start_batch=8, max_batch_cap=64, search_steps=4
+        ) == (16, False)
+        assert sticky_dbl.calls == [8, 16, 32]
+
+        # Sticky fault during halving stops immediately without retrying poisoned context
+        sticky_half = _StickyFaultEncoder(0)
+        assert probe_max_batch_size(
+            sticky_half, start_batch=8, max_batch_cap=64, search_steps=4
+        ) == (0, False)
+        assert sticky_half.calls == [8]
+
+        # Sticky fault during bisection breaks out cleanly
+        class _BisectStickyEncoder(LocationEncoder):
+            name = 'bisect-sticky'
+            embed_dim = 4
+
+            def __init__(self) -> None:
+                super().__init__(device='cpu')
+
+            def forward(
+                self,
+                coords: Tensor,
+                year: Tensor | None = None,
+                month: Tensor | None = None,
+            ) -> Tensor:
+                if coords.shape[0] >= 32:
+                    raise RuntimeError('CUDA out of memory')
+                if coords.shape[0] >= 20:
+                    raise RuntimeError('CUBLAS failure 14: internal error')
+                return torch.zeros((coords.shape[0], 4), dtype=torch.float32)
+
+        assert probe_max_batch_size(
+            _BisectStickyEncoder(), start_batch=8, max_batch_cap=64, search_steps=4
+        ) == (16, False)
+
         # ONNX host RAM budget clamping + /proc/meminfo parsing branches
         meminfo = tmp_path / 'meminfo'
         meminfo.write_text(
