@@ -18,6 +18,7 @@ from torch.utils.hooks import RemovableHandle
 
 from ..models.onnx import ONNX_PRESET_PRECISIONS
 from ..models.registry import get_model
+from ..viz import make_land_mask
 from .variogram import EARTH_RADIUS_KM, sample_sphere_points
 
 if TYPE_CHECKING:
@@ -28,6 +29,8 @@ _TURNING_REL_TOL: float = 1e-6
 _ULP_SPAN_MULT: float = 32.0
 _ULP_STEP_MULT: float = 8.0
 _CPWL_MODULES: tuple[type[nn.Module], ...] = (nn.ReLU, nn.LeakyReLU, nn.PReLU)
+_MAX_LAND_ATTEMPTS: int = 12
+_MAX_LAND_TRANSECT_ATTEMPTS: int = 24
 
 
 def _to_float64_2d(
@@ -96,16 +99,47 @@ def _knn_indices(
     return out
 
 
-def _sample_great_circle_transects(
-    n_transects: int, steps_per_transect: int, arc_km: float, seed: int
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Sample random great-circle transects in a pole-safe 3D tangent frame."""
-    rng = np.random.default_rng(seed)
-    sin_lat = rng.uniform(-1.0, 1.0, size=n_transects)
-    lat0 = np.degrees(np.arcsin(sin_lat))
-    lon0 = rng.uniform(-180.0, 180.0, size=n_transects)
-    bearings = rng.uniform(0.0, 2.0 * np.pi, size=n_transects)
+def _validate_bool_flag(value: Any, *, name: str) -> bool:
+    """Validate that *value* is strictly a boolean."""
+    if not isinstance(value, (bool, np.bool_)):
+        raise TypeError(f'{name} must be a bool, got {type(value).__name__}.')
+    return bool(value)
 
+
+def _sample_codec_land_points(
+    n: int, *, include_antarctica: bool, seed: int
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Sample *n* area-uniform terrestrial land points via bounded rejection."""
+    rng = np.random.default_rng(seed)
+    got_lon: list[NDArray[np.float64]] = []
+    got_lat: list[NDArray[np.float64]] = []
+    total = 0
+    batch = max(n * 5, 256)
+    max_batch = max(n * 32, 4096)
+    for _ in range(_MAX_LAND_ATTEMPTS):
+        sub_seed = int(rng.integers(0, 2**31))
+        lo, la = sample_sphere_points(batch, seed=sub_seed)
+        mask = make_land_mask(lo, la, include_antarctica=include_antarctica)
+        if np.any(mask):
+            got_lon.append(lo[mask])
+            got_lat.append(la[mask])
+            total += int(np.sum(mask))
+            if total >= n:
+                return np.concatenate(got_lon)[:n], np.concatenate(got_lat)[:n]
+        batch = min(batch * 2, max_batch)
+    raise ValueError(
+        f'Unable to sample {n} land coordinates (include_antarctica={include_antarctica}).'
+    )
+
+
+def _build_great_circle_arcs(
+    lon0: NDArray[np.float64],
+    lat0: NDArray[np.float64],
+    bearings: NDArray[np.float64],
+    steps_per_transect: int,
+    arc_km: float,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Construct great-circle arcs from starting coordinates and initial bearings."""
     p1 = np.radians(lat0)[:, None]
     l1 = np.radians(lon0)[:, None]
     sin_p1 = np.sin(p1)
@@ -134,6 +168,60 @@ def _sample_great_circle_transects(
     return lons, lats
 
 
+def _sample_great_circle_transects(
+    n_transects: int, steps_per_transect: int, arc_km: float, seed: int
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Sample random great-circle transects in a pole-safe 3D tangent frame."""
+    rng = np.random.default_rng(seed)
+    sin_lat = rng.uniform(-1.0, 1.0, size=n_transects)
+    lat0 = np.degrees(np.arcsin(sin_lat))
+    lon0 = rng.uniform(-180.0, 180.0, size=n_transects)
+    bearings = rng.uniform(0.0, 2.0 * np.pi, size=n_transects)
+    return _build_great_circle_arcs(lon0, lat0, bearings, steps_per_transect, arc_km)
+
+
+def _sample_land_transects(
+    n_transects: int,
+    steps_per_transect: int,
+    arc_km: float,
+    *,
+    include_antarctica: bool,
+    seed: int,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Sample great-circle transects whose every sample lies strictly on land."""
+    rng = np.random.default_rng(seed)
+    got_lon: list[NDArray[np.float64]] = []
+    got_lat: list[NDArray[np.float64]] = []
+    total = 0
+    batch = max(n_transects * 6, 32)
+    for _ in range(_MAX_LAND_TRANSECT_ATTEMPTS):
+        sub_seed = int(rng.integers(0, 2**31))
+        lon0, lat0 = _sample_codec_land_points(
+            batch, include_antarctica=include_antarctica, seed=sub_seed
+        )
+        bearings = rng.uniform(0.0, 2.0 * np.pi, size=batch)
+        tlon, tlat = _build_great_circle_arcs(
+            lon0, lat0, bearings, steps_per_transect, arc_km
+        )
+        valid = np.all(
+            make_land_mask(tlon, tlat, include_antarctica=include_antarctica), axis=1
+        )
+        if np.any(valid):
+            got_lon.append(tlon[valid])
+            got_lat.append(tlat[valid])
+            total += int(np.sum(valid))
+            if total >= n_transects:
+                return (
+                    np.concatenate(got_lon, axis=0)[:n_transects],
+                    np.concatenate(got_lat, axis=0)[:n_transects],
+                )
+        batch = min(batch * 2, 1024)
+    raise ValueError(
+        f'Unable to sample {n_transects} purely terrestrial transects of length '
+        f'{arc_km} km (include_antarctica={include_antarctica}).'
+    )
+
+
 def _transect_turning_points(emb: NDArray[np.float64]) -> float:
     """Count mean discrete turning points across active channels of one transect.
 
@@ -155,6 +243,20 @@ def _transect_turning_points(emb: NDArray[np.float64]) -> float:
         nz = np.sign(col_diff[np.abs(col_diff) > tols[col]])
         total += int(np.sum(nz[1:] != nz[:-1]))
     return float(total) / float(active.size)
+
+
+def _prep_centered_unit(arr: NDArray[np.float64]) -> NDArray[np.float64] | None:
+    """Center and Frobenius-normalize *arr* safely across extreme magnitudes."""
+    if float(np.max(np.abs(arr))) > 1e300:
+        arr = arr * 0.25
+    lo = np.min(arr, axis=0, keepdims=True)
+    span = np.max(arr, axis=0, keepdims=True) - lo
+    max_span = float(np.max(span))
+    if max_span <= 0.0:
+        return None
+    scaled = (arr - (lo + 0.5 * span)) / max_span
+    centered = scaled - scaled.mean(axis=0, keepdims=True)
+    return centered / float(np.linalg.norm(centered))
 
 
 def linear_cka(
@@ -189,21 +291,10 @@ def linear_cka(
             f'got {x_arr.shape[0]} and {y_arr.shape[0]}.'
         )
 
-    # Shift by first row before column centering so constant arrays cancel exactly,
-    # then pre-scale by max abs to prevent overflow/underflow at extreme scales.
-    dx = x_arr - x_arr[:1]
-    dy = y_arr - y_arr[:1]
-    xc = dx - dx.mean(axis=0, keepdims=True)
-    yc = dy - dy.mean(axis=0, keepdims=True)
-    mx = float(np.max(np.abs(xc)))
-    my = float(np.max(np.abs(yc)))
-    if not (mx > 0.0 and my > 0.0):
+    xn = _prep_centered_unit(x_arr)
+    yn = _prep_centered_unit(y_arr)
+    if xn is None or yn is None:
         return float('nan')
-
-    xs = xc / mx
-    ys = yc / my
-    xn = xs / float(np.linalg.norm(xs))
-    yn = ys / float(np.linalg.norm(ys))
 
     n_samples = xn.shape[0]
     if n_samples < min(xn.shape[1], yn.shape[1]):
@@ -310,6 +401,8 @@ def analyze_quantization_drift(
     ref_precision: str | None = None,
     n_points: int = 512,
     k: int = 10,
+    land_only: bool = False,
+    include_antarctica: bool = True,
     year: float | None = None,
     month: float | None = None,
     device: str | torch.device = 'cpu',
@@ -319,8 +412,9 @@ def analyze_quantization_drift(
     """Evaluate ONNX quantization drift and compression ratio across precisions.
 
     Loads the reference ONNX precision via :func:`~neuralftw.models.get_model`,
-    encodes *n_points* uniform-area spherical coordinates, and measures disk
-    compression and embedding fidelity for each target precision.
+    encodes *n_points* uniform-area coordinates (globally or strictly on
+    terrestrial land when ``land_only=True``), and measures disk compression
+    and embedding fidelity for each target precision.
 
     Args:
         model_name: Registered ONNX preset identifier in
@@ -331,8 +425,11 @@ def analyze_quantization_drift(
         ref_precision: Optional reference ONNX precision. Defaults to ``'fp32'``
             when available for *model_name*, otherwise the first available
             precision.
-        n_points: Number of uniform-area coordinates sampled on the sphere.
+        n_points: Number of uniform-area coordinates sampled.
         k: Number of nearest neighbors used for ``knn_overlap_at_k``.
+        land_only: If ``True``, restrict sampled coordinates strictly to
+            terrestrial land. Recommended for land-trained encoders.
+        include_antarctica: Whether Antarctica counts as land when ``land_only=True``.
         year: Optional constant observation year forwarded to the encoder.
         month: Optional constant calendar month (1--12) forwarded to the encoder.
         device: Execution device passed to :func:`~neuralftw.models.get_model`.
@@ -363,6 +460,8 @@ def analyze_quantization_drift(
         raise ValueError(
             f'k must be smaller than n_points, got k={k_val} for n_points={n_pts}.'
         )
+    land_val = _validate_bool_flag(land_only, name='land_only')
+    antarctica_val = _validate_bool_flag(include_antarctica, name='include_antarctica')
     threads: int | None = None
     if num_threads is not None:
         threads = _validate_positive_int(num_threads, name='num_threads', minimum=1)
@@ -397,7 +496,12 @@ def analyze_quantization_drift(
     if not targets:
         return []
 
-    lon, lat = sample_sphere_points(n_pts, seed=seed)
+    if land_val:
+        lon, lat = _sample_codec_land_points(
+            n_pts, include_antarctica=antarctica_val, seed=seed
+        )
+    else:
+        lon, lat = sample_sphere_points(n_pts, seed=seed)
     year_arr = None if year is None else np.full(n_pts, float(year), dtype=np.float64)
     month_arr = (
         None if month is None else np.full(n_pts, float(month), dtype=np.float64)
@@ -553,6 +657,8 @@ def geodesic_spline_density(
     n_transects: int = 8,
     steps_per_transect: int = 256,
     arc_km: float = 2000.0,
+    land_only: bool = False,
+    include_antarctica: bool = True,
     year: float | None = None,
     month: float | None = None,
     seed: int = 0,
@@ -560,17 +666,17 @@ def geodesic_spline_density(
     """Measure 1D spline hyperplane-crossing density and variation along geodesic transects.
 
     Samples *n_transects* uniform random great-circle arcs of length *arc_km* on
-    the sphere. For PyTorch :class:`torch.nn.Module` encoders containing
-    continuous piecewise-linear activations (``nn.ReLU``, ``nn.LeakyReLU``,
-    ``nn.PReLU``), registers forward pre-hooks to record binary pre-activation
-    sign codes ``x > 0`` and counts Hamming hyperplane crossings
-    ``sum(codes[t+1] != codes[t])`` (the continuum-limit SplineCam 1D linear
-    region density) alongside ``relu_step_saturation`` (fraction of sample steps
-    with at least one bit flip). Note that functional calls such as ``F.relu``
-    cannot be observed via module hooks. For all encoders (including SIREN,
-    GELU, hash-grid, ONNX, and duck-typed encoders), computes ULP-guarded
-    discrete output turning-point density across active channels and total
-    embedding path variation per 1,000 km.
+    the sphere (or strictly over terrestrial land when ``land_only=True``). For
+    PyTorch :class:`torch.nn.Module` encoders containing continuous
+    piecewise-linear activations (``nn.ReLU``, ``nn.LeakyReLU``, ``nn.PReLU``),
+    registers forward pre-hooks to record binary pre-activation sign codes
+    ``x > 0`` and counts Hamming hyperplane crossings ``sum(codes[t+1] != codes[t])``
+    (the continuum-limit SplineCam 1D linear region density) alongside
+    ``relu_step_saturation`` (fraction of sample steps with at least one bit
+    flip). Note that functional calls such as ``F.relu`` cannot be observed via
+    module hooks. For all encoders (including SIREN, GELU, hash-grid, ONNX, and
+    duck-typed encoders), computes ULP-guarded discrete output turning-point
+    density across active channels and total embedding path variation per 1,000 km.
 
     Args:
         encoder: Instantiated :class:`~neuralftw.models.LocationEncoder`.
@@ -579,6 +685,9 @@ def geodesic_spline_density(
             (must be at least 3).
         arc_km: Geodesic arc length of each transect in kilometres (must be
             finite and positive).
+        land_only: If ``True``, keep only transects whose every sample lies on
+            terrestrial land. Recommended for land-trained encoders.
+        include_antarctica: Whether Antarctica counts as land when ``land_only=True``.
         year: Optional constant observation year broadcast across all transect
             points.
         month: Optional constant calendar month broadcast across all transect
@@ -600,8 +709,15 @@ def geodesic_spline_density(
         steps_per_transect, name='steps_per_transect', minimum=3
     )
     arc_val = _validate_positive_float(arc_km, name='arc_km')
+    land_val = _validate_bool_flag(land_only, name='land_only')
+    antarctica_val = _validate_bool_flag(include_antarctica, name='include_antarctica')
 
-    lons, lats = _sample_great_circle_transects(n_trans, n_steps, arc_val, seed)
+    if land_val:
+        lons, lats = _sample_land_transects(
+            n_trans, n_steps, arc_val, include_antarctica=antarctica_val, seed=seed
+        )
+    else:
+        lons, lats = _sample_great_circle_transects(n_trans, n_steps, arc_val, seed)
     year_arr = None if year is None else np.full(n_steps, float(year), dtype=np.float64)
     month_arr = (
         None if month is None else np.full(n_steps, float(month), dtype=np.float64)

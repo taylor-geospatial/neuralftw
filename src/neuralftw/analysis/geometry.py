@@ -20,6 +20,14 @@ if TYPE_CHECKING:
 
 _REL_RANK_TOL: float = 1e-12
 _COS_LAT_MIN: float = 1e-6
+_MAX_LAND_BAND_ATTEMPTS: int = 24
+
+
+def _validate_bool_flag(value: Any, *, name: str) -> bool:
+    """Validate that *value* is strictly a boolean."""
+    if not isinstance(value, (bool, np.bool_)):
+        raise TypeError(f'{name} must be a bool, got {type(value).__name__}.')
+    return bool(value)
 
 
 def _validate_coords(
@@ -395,12 +403,51 @@ def pullback_metric_stats(
     return stats
 
 
+def _sample_band_land_points(
+    n: int,
+    *,
+    lat_min: float,
+    lat_max: float,
+    symmetric_poles: bool,
+    include_antarctica: bool,
+    seed: int,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Sample *n* area-uniform land coordinates within a latitude band."""
+    rng = np.random.default_rng(seed)
+    got_lon: list[NDArray[np.float64]] = []
+    got_lat: list[NDArray[np.float64]] = []
+    total = 0
+    batch = max(n * 8, 256)
+    max_batch = max(n * 64, 4096)
+    for _ in range(_MAX_LAND_BAND_ATTEMPTS):
+        sub_seed = int(rng.integers(0, 2**31))
+        lo, la = sample_sphere_points(
+            batch, lat_min=lat_min, lat_max=lat_max, seed=sub_seed
+        )
+        if symmetric_poles:
+            la = la * rng.choice(np.array((-1.0, 1.0)), size=batch)
+        mask = make_land_mask(lo, la, include_antarctica=include_antarctica)
+        if np.any(mask):
+            got_lon.append(lo[mask])
+            got_lat.append(la[mask])
+            total += int(np.sum(mask))
+            if total >= n:
+                return np.concatenate(got_lon)[:n], np.concatenate(got_lat)[:n]
+        batch = min(batch * 2, max_batch)
+    raise ValueError(
+        f'Unable to sample {n} land coordinates in latitude band '
+        f'[{lat_min}, {lat_max}] (symmetric_poles={symmetric_poles}).'
+    )
+
+
 def antimeridian_seam_discontinuity(
     encoder: 'LocationEncoder',
     *,
     eps_deg: float = 0.05,
     n_lats: int = 64,
     lat_max: float = 75.0,
+    land_only: bool = False,
+    include_antarctica: bool = True,
     year: float | None = None,
     month: float | None = None,
     seed: int = 0,
@@ -418,9 +465,12 @@ def antimeridian_seam_discontinuity(
     Args:
         encoder: Instantiated :class:`~neuralftw.models.LocationEncoder`.
         eps_deg: Half-gap in degrees on each side of ``±180°`` (in ``(0, 60)``).
-        n_lats: Number of latitudes sampled evenly across ``[-lat_max, lat_max]``
-            (evaluates at ``0°`` when ``n_lats == 1``).
+        n_lats: Maximum number of latitudes sampled across ``[-lat_max, lat_max]``
+            (evaluates at ``0°`` when ``n_lats == 1`` and ``land_only=False``).
         lat_max: Maximum absolute latitude in degrees (in ``(0, 90)``).
+        land_only: If ``True``, evaluate only latitudes where all four seam and
+            adjacent baseline coordinates lie on terrestrial land (e.g. Chukotka).
+        include_antarctica: Whether Antarctica counts as land when ``land_only=True``.
         year: Optional scalar observation year forwarded to *encoder*.
         month: Optional scalar observation month forwarded to *encoder*.
         seed: Retained for API compatibility (baseline sampling is deterministic).
@@ -430,7 +480,8 @@ def antimeridian_seam_discontinuity(
         ``'seam_jump_ratio'``.
 
     Raises:
-        ValueError: If *eps_deg*, *n_lats*, or *lat_max* are out of range.
+        ValueError: If *eps_deg*, *n_lats*, or *lat_max* are out of range, or no
+            land latitudes cross ``±180°`` when ``land_only=True``.
     """
     _ = seed
     eps = _validate_positive_float(eps_deg, 'eps_deg')
@@ -440,30 +491,68 @@ def antimeridian_seam_discontinuity(
     lmax = _validate_positive_float(lat_max, 'lat_max')
     if lmax >= 90.0:
         raise ValueError(f'lat_max must be finite and in (0, 90), got {lat_max}.')
+    land_val = _validate_bool_flag(land_only, name='land_only')
+    antarctica_val = _validate_bool_flag(include_antarctica, name='include_antarctica')
 
-    lats = (
-        np.array([0.0], dtype=np.float64)
-        if n == 1
-        else np.linspace(-lmax, lmax, n, dtype=np.float64)
-    )
-    lon_pos = np.full(n, 180.0 - eps, dtype=np.float64)
-    lon_neg = np.full(n, -180.0 + eps, dtype=np.float64)
-    lon_west = np.full(n, 180.0 - 3.0 * eps, dtype=np.float64)
-    lon_east = np.full(n, -180.0 + 3.0 * eps, dtype=np.float64)
+    if land_val:
+        cand = np.linspace(-lmax, lmax, 1801, dtype=np.float64)
+        valid_mask = (
+            make_land_mask(
+                np.full_like(cand, 180.0 - eps), cand, include_antarctica=antarctica_val
+            )
+            & make_land_mask(
+                np.full_like(cand, -180.0 + eps),
+                cand,
+                include_antarctica=antarctica_val,
+            )
+            & make_land_mask(
+                np.full_like(cand, 180.0 - 3.0 * eps),
+                cand,
+                include_antarctica=antarctica_val,
+            )
+            & make_land_mask(
+                np.full_like(cand, -180.0 + 3.0 * eps),
+                cand,
+                include_antarctica=antarctica_val,
+            )
+        )
+        valid_lats = cand[valid_mask]
+        if valid_lats.size == 0:
+            raise ValueError(
+                f'No land latitudes cross the antimeridian within '
+                f'[-{lmax}, {lmax}] (include_antarctica={antarctica_val}).'
+            )
+        if valid_lats.size > n:
+            idx = np.linspace(0, valid_lats.size - 1, n).round().astype(np.int64)
+            lats = valid_lats[idx]
+        else:
+            lats = valid_lats
+    else:
+        lats = (
+            np.array([0.0], dtype=np.float64)
+            if n == 1
+            else np.linspace(-lmax, lmax, n, dtype=np.float64)
+        )
+
+    actual_n = lats.shape[0]
+    lon_pos = np.full(actual_n, 180.0 - eps, dtype=np.float64)
+    lon_neg = np.full(actual_n, -180.0 + eps, dtype=np.float64)
+    lon_west = np.full(actual_n, 180.0 - 3.0 * eps, dtype=np.float64)
+    lon_east = np.full(actual_n, -180.0 + 3.0 * eps, dtype=np.float64)
 
     all_lon = np.concatenate((lon_pos, lon_neg, lon_west, lon_east))
     all_lat = np.tile(lats, 4)
-    all_year = _resolve_temporal(year, 4 * n, 'year')
-    all_month = _resolve_temporal(month, 4 * n, 'month')
+    all_year = _resolve_temporal(year, 4 * actual_n, 'year')
+    all_month = _resolve_temporal(month, 4 * actual_n, 'month')
 
     emb = np.asarray(
         encoder.encode(all_lon, all_lat, year=all_year, month=all_month),
         dtype=np.float64,
     )
-    f_pos = emb[:n]
-    f_neg = emb[n : 2 * n]
-    f_west = emb[2 * n : 3 * n]
-    f_east = emb[3 * n :]
+    f_pos = emb[:actual_n]
+    f_neg = emb[actual_n : 2 * actual_n]
+    f_west = emb[2 * actual_n : 3 * actual_n]
+    f_east = emb[3 * actual_n :]
 
     seam_l2 = np.linalg.norm(f_pos - f_neg, axis=1)
     base_l2 = np.concatenate(
@@ -486,6 +575,8 @@ def polar_pinching_ratio(
     n_points: int = 128,
     polar_min_lat: float = 75.0,
     equator_max_lat: float = 30.0,
+    land_only: bool = False,
+    include_antarctica: bool = True,
     year: float | None = None,
     month: float | None = None,
     seed: int = 0,
@@ -503,6 +594,9 @@ def polar_pinching_ratio(
         polar_min_lat: Minimum absolute latitude for the polar caps in degrees.
         equator_max_lat: Maximum absolute latitude for the equatorial band in
             degrees.
+        land_only: If ``True``, restrict both polar and equatorial samples to
+            terrestrial land (e.g. Greenland/Arctic vs. tropical land).
+        include_antarctica: Whether Antarctica counts as land when ``land_only=True``.
         year: Optional scalar observation year forwarded to *encoder*.
         month: Optional scalar observation month forwarded to *encoder*.
         seed: Random seed for reproducible coordinate sampling.
@@ -525,16 +619,38 @@ def polar_pinching_ratio(
             f'Expected 0 < equator_max_lat < polar_min_lat < 90, '
             f'got equator_max_lat={equator_max_lat}, polar_min_lat={polar_min_lat}.'
         )
+    land_val = _validate_bool_flag(land_only, name='land_only')
+    antarctica_val = _validate_bool_flag(include_antarctica, name='include_antarctica')
 
     rng = np.random.default_rng(seed)
     seed_polar = int(rng.integers(0, 2**31))
     seed_eq = int(rng.integers(0, 2**31))
 
-    lon_polar, lat_polar_abs = sample_sphere_points(
-        n, lat_min=pmin, lat_max=90.0, seed=seed_polar
-    )
-    lat_polar = lat_polar_abs * rng.choice(np.array((-1.0, 1.0)), size=n)
-    lon_eq, lat_eq = sample_sphere_points(n, lat_min=-emax, lat_max=emax, seed=seed_eq)
+    if land_val:
+        lon_polar, lat_polar = _sample_band_land_points(
+            n,
+            lat_min=pmin,
+            lat_max=90.0,
+            symmetric_poles=True,
+            include_antarctica=antarctica_val,
+            seed=seed_polar,
+        )
+        lon_eq, lat_eq = _sample_band_land_points(
+            n,
+            lat_min=-emax,
+            lat_max=emax,
+            symmetric_poles=False,
+            include_antarctica=antarctica_val,
+            seed=seed_eq,
+        )
+    else:
+        lon_polar, lat_polar_abs = sample_sphere_points(
+            n, lat_min=pmin, lat_max=90.0, seed=seed_polar
+        )
+        lat_polar = lat_polar_abs * rng.choice(np.array((-1.0, 1.0)), size=n)
+        lon_eq, lat_eq = sample_sphere_points(
+            n, lat_min=-emax, lat_max=emax, seed=seed_eq
+        )
 
     jac = tangent_jacobian_fd(
         encoder,
@@ -761,6 +877,8 @@ def analyze_geometry(
     roughness_radius_km: float = 10.0,
     include_autograd: bool = False,
     land_mask: bool = True,
+    land_only: bool = False,
+    include_antarctica: bool = True,
     year: float | None = None,
     month: float | None = None,
     seed: int = 0,
@@ -769,18 +887,23 @@ def analyze_geometry(
 
     Args:
         encoder: Instantiated :class:`~neuralftw.models.LocationEncoder`.
-        n_points: Number of global uniform-area anchor coordinates to sample.
+        n_points: Number of uniform-area anchor coordinates to sample.
         eps_km: Geodesic finite-difference half-step in kilometres for Jacobians
             and polar pinching.
         roughness_radius_km: Geodesic ring radius in kilometres for
             :func:`multiscale_roughness`.
         include_autograd: If ``True``, also evaluate
             :func:`ad_fd_jacobian_discrepancy` and include ``'ad_fd_discrepancy'``.
-        land_mask: If ``True``, compute a global land mask (including Antarctica)
-            via :func:`~neuralftw.viz.make_land_mask` for spatial adaptivity stats.
+        land_mask: If ``True`` and ``land_only=False``, compute a land mask via
+            :func:`~neuralftw.viz.make_land_mask` for land-vs-ocean spatial
+            adaptivity stats. Ignored when ``land_only=True``.
+        land_only: If ``True``, restrict all anchor, antimeridian, and polar
+            coordinates strictly to terrestrial land and omit land-vs-ocean
+            ``spatial_adaptivity_index``. Recommended for land-trained encoders.
+        include_antarctica: Whether Antarctica counts as land.
         year: Optional scalar observation year forwarded to *encoder*.
         month: Optional scalar observation month forwarded to *encoder*.
-        seed: Random seed for reproducible global sampling.
+        seed: Random seed for reproducible coordinate sampling.
 
     Returns:
         Flat dictionary combining pullback metric stats, directional isotropy,
@@ -795,9 +918,26 @@ def analyze_geometry(
     n = _validate_positive_int(n_points, 'n_points', minimum=1)
     eps = _validate_positive_float(eps_km, 'eps_km')
     radius = _validate_positive_float(roughness_radius_km, 'roughness_radius_km')
+    land_val = _validate_bool_flag(land_only, name='land_only')
+    antarctica_val = _validate_bool_flag(include_antarctica, name='include_antarctica')
 
-    lon, lat = sample_sphere_points(n, seed=seed)
-    mask = make_land_mask(lon, lat, include_antarctica=True) if land_mask else None
+    if land_val:
+        lon, lat = _sample_band_land_points(
+            n,
+            lat_min=-90.0,
+            lat_max=90.0,
+            symmetric_poles=False,
+            include_antarctica=antarctica_val,
+            seed=seed,
+        )
+        mask: NDArray[np.bool_] | None = None
+    else:
+        lon, lat = sample_sphere_points(n, seed=seed)
+        mask = (
+            make_land_mask(lon, lat, include_antarctica=antarctica_val)
+            if land_mask
+            else None
+        )
     jac = tangent_jacobian_fd(encoder, lon, lat, eps_km=eps, year=year, month=month)
 
     results: dict[str, float] = {}
@@ -805,12 +945,25 @@ def analyze_geometry(
     results.update(directional_isotropy_ratio(jac))
     results.update(
         antimeridian_seam_discontinuity(
-            encoder, n_lats=min(64, n), year=year, month=month, seed=seed
+            encoder,
+            n_lats=min(64, n),
+            land_only=land_val,
+            include_antarctica=antarctica_val,
+            year=year,
+            month=month,
+            seed=seed,
         )
     )
     results.update(
         polar_pinching_ratio(
-            encoder, eps_km=eps, n_points=min(128, n), year=year, month=month, seed=seed
+            encoder,
+            eps_km=eps,
+            n_points=min(128, n),
+            land_only=land_val,
+            include_antarctica=antarctica_val,
+            year=year,
+            month=month,
+            seed=seed,
         )
     )
     results.update(

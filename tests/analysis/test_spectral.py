@@ -853,6 +853,23 @@ class TestAnalyzeSpectralAndLocality:
                 xyz, lmax=4, n_points=10, k=2, local_km=500.0, far_km=500.0
             )
 
+    def test_land_only_and_skip_sht(self) -> None:
+        xyz = get_model('xyz', device='cpu')
+        res = analyze_spectral_and_locality(
+            xyz,
+            n_points=64,
+            k=4,
+            land_only=True,
+            include_antarctica=False,
+            include_sht=False,
+            seed=0,
+        )
+        assert math.isnan(res['l_95'])
+        assert math.isnan(res['spectral_entropy'])
+        assert math.isnan(res['captured_energy_fraction'])
+        assert res['geo_knn_recall'] == pytest.approx(1.0)
+        assert res['effective_rank'] > 2.0
+
 
 def test_top_level_exports() -> None:
     import neuralftw.analysis as analysis_mod

@@ -734,6 +734,101 @@ class TestAnalyzeGeometry:
         with pytest.raises(ValueError, match='roughness_radius_km'):
             analyze_geometry(enc, roughness_radius_km=-5.0)
 
+    def test_land_only_geometry(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from neuralftw.analysis.geometry import _sample_band_land_points
+        from neuralftw.viz import make_land_mask
+
+        xyz = get_model('xyz', device='cpu')
+        res = analyze_geometry(
+            xyz,
+            n_points=16,
+            eps_km=10.0,
+            roughness_radius_km=10.0,
+            land_only=True,
+            include_antarctica=False,
+            seed=0,
+        )
+        assert 'spatial_adaptivity_index' not in res
+        assert res['seam_jump_ratio'] == pytest.approx(1.0, abs=0.05)
+        assert res['polar_magnification_ratio'] == pytest.approx(1.0, abs=0.05)
+
+        # Subsampling branch (n_lats < available) AND full-keep branch (n_lats >= available).
+        seam_sub = antimeridian_seam_discontinuity(
+            xyz, n_lats=5, land_only=True, include_antarctica=False
+        )
+        assert seam_sub['seam_jump_ratio'] == pytest.approx(1.0, abs=0.05)
+        seam_all = antimeridian_seam_discontinuity(
+            xyz, n_lats=200, land_only=True, include_antarctica=False
+        )
+        assert seam_all['seam_jump_ratio'] == pytest.approx(1.0, abs=0.05)
+
+        with pytest.raises(TypeError, match='land_only must be a bool'):
+            analyze_geometry(xyz, land_only=cast(Any, 1))
+
+        # Polar and equatorial land sampling strictly returns land points.
+        lo_p, la_p = _sample_band_land_points(
+            8,
+            lat_min=75.0,
+            lat_max=90.0,
+            symmetric_poles=True,
+            include_antarctica=False,
+            seed=0,
+        )
+        assert bool(np.all(make_land_mask(lo_p, la_p, include_antarctica=False)))
+        assert bool(np.all(np.abs(la_p) >= 75.0))
+
+        # No land crosses +-180 deg inside [-10, 10] without Antarctica.
+        with pytest.raises(ValueError, match='No land latitudes cross'):
+            antimeridian_seam_discontinuity(
+                xyz, lat_max=10.0, land_only=True, include_antarctica=False
+            )
+
+        # Partial-then-complete accumulation path in _sample_band_land_points.
+        band_calls = 0
+
+        def _partial_band_mask(
+            lon: np.ndarray, lat: np.ndarray, *, include_antarctica: bool = True
+        ) -> np.ndarray:
+            nonlocal band_calls
+            band_calls += 1
+            out = np.zeros(np.shape(lon), dtype=bool)
+            if band_calls == 1:
+                out[0] = True
+            else:
+                out[:] = True
+            return out
+
+        monkeypatch.setattr(
+            'neuralftw.analysis.geometry.make_land_mask', _partial_band_mask
+        )
+        lo_acc, la_acc = _sample_band_land_points(
+            4,
+            lat_min=75.0,
+            lat_max=90.0,
+            symmetric_poles=True,
+            include_antarctica=False,
+            seed=0,
+        )
+        assert lo_acc.shape == (4,)
+        assert la_acc.shape == (4,)
+
+        # Exhausted land band sampler raises ValueError cleanly.
+        monkeypatch.setattr(
+            'neuralftw.analysis.geometry.make_land_mask',
+            lambda lon, lat, include_antarctica=True: np.zeros(
+                np.shape(lon), dtype=bool
+            ),
+        )
+        with pytest.raises(ValueError, match='Unable to sample'):
+            _sample_band_land_points(
+                4,
+                lat_min=75.0,
+                lat_max=90.0,
+                symmetric_poles=True,
+                include_antarctica=False,
+                seed=0,
+            )
+
 
 def test_top_level_exports() -> None:
     import neuralftw.analysis as analysis_mod
