@@ -1,8 +1,15 @@
 # Copyright (c) Taylor Geospatial. All rights reserved.
 # Licensed under the MIT License.
 
-"""Spatial statistics, geometry, spectral, codec, and profiling analysis."""
+"""Spatial statistics, geometry, spectral, alignment, multiscale, codec, and profiling analysis."""
 
+from .alignment import (
+    analyze_alignment,
+    cross_model_alignment,
+    geo_information_imbalance,
+    information_imbalance,
+    mutual_knn_alignment,
+)
 from .codec import (
     analyze_quantization_drift,
     embedding_quantization_drift,
@@ -27,6 +34,12 @@ from .intrinsic_dim import (
     estimate_intrinsic_dimension,
     generate_equal_area_grid,
     participation_ratio,
+)
+from .multiscale import (
+    analyze_multiscale,
+    multiscale_dimensionality,
+    pointwise_local_intrinsic_dim,
+    spatial_lid_heterogeneity,
 )
 from .profile import (
     COMPILE_MODES,
@@ -86,13 +99,16 @@ __all__ = (
     'ProfileResult',
     'ad_fd_jacobian_discrepancy',
     'alpha_req',
+    'analyze_alignment',
     'analyze_geometry',
     'analyze_implicit_resolution',
     'analyze_intrinsic_dimension',
+    'analyze_multiscale',
     'analyze_quantization_drift',
     'analyze_spectral_and_locality',
     'antimeridian_seam_discontinuity',
     'append_profile_rows_atomic',
+    'cross_model_alignment',
     'detect_hardware_name',
     'directional_isotropy_ratio',
     'effective_rank',
@@ -101,16 +117,21 @@ __all__ = (
     'estimate_intrinsic_dimension',
     'format_profile_table',
     'generate_equal_area_grid',
+    'geo_information_imbalance',
     'geodesic_offset',
     'geodesic_spline_density',
     'half_sill_distance',
     'hyperspherical_uniformity',
+    'information_imbalance',
     'is_backend_supported',
     'is_streaming_product_preset',
     'linear_cka',
     'measure_flops_per_coord',
+    'multiscale_dimensionality',
     'multiscale_roughness',
+    'mutual_knn_alignment',
     'participation_ratio',
+    'pointwise_local_intrinsic_dim',
     'polar_pinching_ratio',
     'probe_max_batch_size',
     'profile_models',
@@ -120,6 +141,7 @@ __all__ = (
     'resolve_backends',
     'resolve_profile_models',
     'sample_sphere_points',
+    'spatial_lid_heterogeneity',
     'spatial_locality_metrics',
     'spherical_harmonic_power_spectrum',
     'tangent_jacobian_autograd',

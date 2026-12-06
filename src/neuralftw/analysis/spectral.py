@@ -14,6 +14,7 @@ from scipy.special import logsumexp, sph_harm_y
 from scipy.stats import spearmanr
 from torch import Tensor, nn
 
+from .alignment import _sample_land_points, _validate_bool
 from .variogram import EARTH_RADIUS_KM, _haversine_km, sample_sphere_points
 
 if TYPE_CHECKING:
@@ -748,6 +749,9 @@ def analyze_spectral_and_locality(
     k: int = 10,
     local_km: float = 500.0,
     far_km: float = 2000.0,
+    land_only: bool = False,
+    include_antarctica: bool = True,
+    include_sht: bool = True,
     year: float | None = None,
     month: float | None = None,
     seed: int = 0,
@@ -764,11 +768,18 @@ def analyze_spectral_and_locality(
         encoder: Instantiated :class:`~neuralftw.models.LocationEncoder`.
         lmax: Maximum spherical harmonic degree for spectral analysis.
         oversample: Quadrature oversampling factor for SHT anti-aliasing.
-        n_points: Number of uniform-area spherical sample points for eigenspectrum,
+        n_points: Number of uniform-area sample points for eigenspectrum,
             uniformity, and locality metrics.
         k: Number of embedding nearest neighbors for locality metrics.
         local_km: Local neighborhood radius in kilometres.
         far_km: Far-field geodesic threshold in kilometres.
+        land_only: If ``True``, restrict eigenspectrum, uniformity, and locality
+            coordinates strictly to terrestrial land. Recommended for
+            land-trained encoders.
+        include_antarctica: Whether Antarctica counts as land when ``land_only=True``.
+        include_sht: If ``True``, run full-sphere Gauss-Legendre SHT. Set to
+            ``False`` for land-only encoders so open-ocean coordinates are not
+            evaluated (SHT fields are returned as ``nan``).
         year: Optional scalar observation year broadcast to all sampled points.
         month: Optional scalar observation month (1--12) broadcast to all points.
         seed: Random seed for reproducible sphere and pair sampling.
@@ -793,17 +804,37 @@ def analyze_spectral_and_locality(
             f'Expected finite 0 < local_km < far_km, got local_km={local_km}, '
             f'far_km={far_km}.'
         )
+    land_val = _validate_bool(land_only, name='land_only')
+    antarctica_val = _validate_bool(include_antarctica, name='include_antarctica')
+    sht_val = _validate_bool(include_sht, name='include_sht')
 
-    sh = spherical_harmonic_power_spectrum(
-        encoder,
-        lmax=lmax_val,
-        oversample=osamp,
-        year=year,
-        month=month,
-        normalize=False,
-    )
+    if sht_val:
+        sh = spherical_harmonic_power_spectrum(
+            encoder,
+            lmax=lmax_val,
+            oversample=osamp,
+            year=year,
+            month=month,
+            normalize=False,
+        )
+    else:
+        nan = float('nan')
+        sh = {
+            'l_90': nan,
+            'l_95': nan,
+            'l_99': nan,
+            'nyquist_km_95': nan,
+            'spectral_decay_slope': nan,
+            'spectral_entropy': nan,
+            'captured_energy_fraction': nan,
+        }
 
-    lon, lat = sample_sphere_points(n_pts, seed=seed)
+    if land_val:
+        lon, lat = _sample_land_points(
+            n_pts, include_antarctica=antarctica_val, seed=seed
+        )
+    else:
+        lon, lat = sample_sphere_points(n_pts, seed=seed)
     year_arr = None if year is None else np.full(n_pts, float(year), dtype=np.float64)
     month_arr = (
         None if month is None else np.full(n_pts, float(month), dtype=np.float64)

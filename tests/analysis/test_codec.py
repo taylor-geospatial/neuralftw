@@ -259,6 +259,8 @@ class TestLinearCKA:
         assert linear_cka(x, 7.5 * (x @ q) + 100.0) == pytest.approx(1.0, abs=1e-12)
         assert linear_cka(x * 1e160, x * 1e160) == pytest.approx(1.0, abs=1e-12)
         assert linear_cka(x * 1e-200, x * 1e-200) == pytest.approx(1.0, abs=1e-12)
+        extreme = np.array([[-1e308, 0.0], [1e308, 0.0], [0.0, 1e308], [0.0, -1e308]])
+        assert linear_cka(extreme, extreme) == pytest.approx(1.0, abs=1e-12)
 
         # Different embedding widths: N < min(D_x, D_y) fast Gram path and mixed wide/tall.
         x_wide = np.hstack([x[:6], np.zeros((6, 12))])  # (6, 20), N < D
@@ -867,6 +869,150 @@ class TestGeodesicSplineDensity:
             geodesic_spline_density(enc, arc_km=True)
         with pytest.raises(ValueError, match='arc_km'):
             geodesic_spline_density(enc, arc_km=float('nan'))
+
+    def test_land_only_quantization_and_transects(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from neuralftw.analysis.codec import (
+            _sample_codec_land_points,
+            _sample_land_transects,
+        )
+        from neuralftw.viz import make_land_mask
+
+        seen: list[tuple[np.ndarray, np.ndarray]] = []
+        xyz = get_model('xyz', device='cpu')
+
+        class _CheckingEncoder:
+            def encode(
+                self,
+                lon: np.ndarray,
+                lat: np.ndarray,
+                year: np.ndarray | None = None,
+                month: np.ndarray | None = None,
+            ) -> np.ndarray:
+                seen.append((np.asarray(lon), np.asarray(lat)))
+                return xyz.encode(lon, lat)
+
+        res = geodesic_spline_density(
+            cast(Any, _CheckingEncoder()),
+            n_transects=3,
+            steps_per_transect=16,
+            arc_km=500.0,
+            land_only=True,
+            include_antarctica=False,
+            seed=0,
+        )
+        assert res['n_cpwl_modules'] == 0
+        for lo, la in seen:
+            assert bool(np.all(make_land_mask(lo, la, include_antarctica=False)))
+
+        # analyze_quantization_drift with land_only=True uses only land points.
+        seen_q: list[tuple[np.ndarray, np.ndarray]] = []
+
+        class _FakeOnnx:
+            def encode(
+                self,
+                lon: np.ndarray,
+                lat: np.ndarray,
+                year: np.ndarray | None = None,
+                month: np.ndarray | None = None,
+            ) -> np.ndarray:
+                seen_q.append((np.asarray(lon), np.asarray(lat)))
+                return xyz.encode(lon, lat)
+
+        monkeypatch.setattr(codec_mod, 'get_model', lambda *a, **kw: _FakeOnnx())
+        monkeypatch.setattr(codec_mod, '_measure_onnx_disk_mib', lambda _e: 1.0)
+        q_rows = analyze_quantization_drift(
+            'satclip',
+            precisions=('fp16',),
+            n_points=16,
+            k=4,
+            land_only=True,
+            include_antarctica=False,
+            seed=0,
+        )
+        assert len(q_rows) == 1
+        for lo, la in seen_q:
+            assert bool(np.all(make_land_mask(lo, la, include_antarctica=False)))
+
+        with pytest.raises(TypeError, match='land_only must be a bool'):
+            geodesic_spline_density(_ConstantEncoder(), land_only=cast(Any, 1))
+        with pytest.raises(TypeError, match='land_only must be a bool'):
+            analyze_quantization_drift(
+                'satclip', precisions=('fp16',), land_only=cast(Any, 1)
+            )
+
+        # Retry + partial-accumulation paths for land points and land transects.
+        calls = 0
+
+        def _flaky_mask(
+            lon: np.ndarray, lat: np.ndarray, *, include_antarctica: bool = True
+        ) -> np.ndarray:
+            nonlocal calls
+            calls += 1
+            out = np.zeros(np.shape(lon), dtype=bool)
+            if calls == 1:
+                return out
+            if calls == 2:
+                out[0] = True
+                return out
+            out[:] = True
+            return out
+
+        monkeypatch.setattr(codec_mod, 'make_land_mask', _flaky_mask)
+        lo_ok, la_ok = _sample_codec_land_points(4, include_antarctica=False, seed=0)
+        assert lo_ok.shape == (4,)
+        assert la_ok.shape == (4,)
+
+        # Flaky transect mask: first 2D call all-False, second 1 row True, third all True.
+        t_2d_calls = 0
+
+        def _flaky_transect_mask(
+            lon: np.ndarray, lat: np.ndarray, *, include_antarctica: bool = True
+        ) -> np.ndarray:
+            nonlocal t_2d_calls
+            if np.ndim(lon) == 2:
+                t_2d_calls += 1
+                out = np.zeros(np.shape(lon), dtype=bool)
+                if t_2d_calls == 1:
+                    return out
+                if t_2d_calls == 2:
+                    out[0, :] = True
+                    return out
+                out[:] = True
+                return out
+            return np.ones(np.shape(lon), dtype=bool)
+
+        monkeypatch.setattr(codec_mod, 'make_land_mask', _flaky_transect_mask)
+        tlon, tlat = _sample_land_transects(
+            2, 8, 200.0, include_antarctica=False, seed=0
+        )
+        assert tlon.shape == (2, 8)
+        assert tlat.shape == (2, 8)
+
+        # Exhausted transect sampler when all 2D checks fail (1D seed points pass).
+        monkeypatch.setattr(
+            codec_mod,
+            'make_land_mask',
+            lambda lon, lat, include_antarctica=True: (
+                np.ones(np.shape(lon), dtype=bool)
+                if np.ndim(lon) == 1
+                else np.zeros(np.shape(lon), dtype=bool)
+            ),
+        )
+        with pytest.raises(ValueError, match='purely terrestrial transects'):
+            _sample_land_transects(2, 8, 200.0, include_antarctica=False, seed=0)
+
+        # Exhausted land-point sampler when all masks are False.
+        monkeypatch.setattr(
+            codec_mod,
+            'make_land_mask',
+            lambda lon, lat, include_antarctica=True: np.zeros(
+                np.shape(lon), dtype=bool
+            ),
+        )
+        with pytest.raises(ValueError, match='Unable to sample'):
+            _sample_codec_land_points(4, include_antarctica=False, seed=0)
 
 
 def test_module_exports() -> None:

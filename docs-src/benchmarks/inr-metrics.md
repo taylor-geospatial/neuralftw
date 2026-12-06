@@ -3,7 +3,7 @@
 Downstream CoordBench scores measure how well a geographic location encoder $f: S^2 \to \mathbb{R}^D$ supports a specific probe on a specific dataset, but accuracy alone hides *how* the encoder represents the Earth.
 Two encoders with nearly identical $R^2$ can behave very differently across continents versus oceans, across the antimeridian ($\pm 180^\circ$) or poles, under automatic differentiation, or after INT8/INT4 ONNX quantization.
 
-NeuralFTW's `neuralftw.analysis` package pairs three existing spatial-diagnostic pillars with seven representation-geometry, spectral, and codec metric families adapted from Implicit Neural Representation (INR), NeRF, and 3D Gaussian Splatting (3DGS) research:
+NeuralFTW's `neuralftw.analysis` package pairs three existing spatial-diagnostic pillars with nine representation-geometry, spectral, codec, alignment, and multiscale metric families adapted from Implicit Neural Representation (INR), NeRF, 3D Gaussian Splatting (3DGS), and representation-learning research:
 
 | Module | Diagnostic Pillar | Primary Question Answered |
 |---|---|---|
@@ -13,6 +13,8 @@ NeuralFTW's `neuralftw.analysis` package pairs three existing spatial-diagnostic
 | [`geometry.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/geometry.py) *(families 1, 3, 4)* | Pullback Geometry, Spherical Topology & Smoothness | How strongly and anisotropically does $f$ stretch land vs. ocean, are there seam/polar defects, and are its gradients smooth and faithful? |
 | [`spectral.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/spectral.py) *(families 2, 5, 6)* | Spherical Harmonics, Eigenspectrum Rank & Locality | What spherical-harmonic frequencies carry energy, is the eigenspectrum or weight rank collapsing, and do distant places collide? |
 | [`codec.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/codec.py) *(family 7)* | Rate-Resolution, Quantization Drift & Spline Density | How many bits on disk buy each resolved spatial unit, does quantization preserve geometry, and how densely does $f$ fold space? |
+| [`alignment.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/alignment.py) *(family 8)* | Cross-Model Alignment & Directional Information Imbalance | Do heterogeneous models converge to a shared terrestrial representation, and does model $A$ strictly subsume model $B$ (or coordinates)? |
+| [`multiscale.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/multiscale.py) *(family 9)* | Multi-Scale Local Dimensionality & Pointwise LID | How many local dimensions live inside 10 vs. 100 vs. 1,000 km disks, how does intrinsic dimension split across land vs. ocean, and are there discrete tokenization plateaus? |
 
 ## Quick-Reference Summary
 
@@ -25,6 +27,8 @@ NeuralFTW's `neuralftw.analysis` package pairs three existing spatial-diagnostic
 | **5. Spectrum Rank & Uniformity** | `alpha_req`, `effective_rank`, `mean_stable_rank` (`weight_stable_rank`), `hyperspherical_uniformity` | How many crayons out of $D$ are actively used, whether linear MLP weights collapse in rank, and how evenly points tile the hypersphere. | `alpha_req` near `1.0–2.0`; higher `effective_rank` & `mean_stable_rank`; more negative `hyperspherical_uniformity`. | Black-box / PyTorch (`weight_stable_rank`) | Agrawal et al. (2022); RankMe (2023); Hyung et al. (2024); McGinnis et al. (ICML 2026); Wang & Isola (2020) |
 | **6. Spatial Locality** | `far_field_sidelobe_p99`, `far_field_sidelobe_max`, `geo_knn_recall`, `knn_geo_purity`, `far_neighbor_rate`, `distance_spearman_local`, `local_to_global_kernel_ratio` | Clean local spotlight vs. hall-of-mirrors doppelgänger coordinates caused by periodic aliasing or hash collisions. | Low `far_field_sidelobe_p99` & `far_neighbor_rate`; high `geo_knn_recall`, `distance_spearman_local`, and `local_to_global_kernel_ratio`. | Black-box | Instant-NGP (2022); NeuRBF (2023); FLAIR (2026); MLP-Splatting (2026) |
 | **7. Codec & Splines** | `linear_cka`, `cosine_p05`, `knn_overlap_at_k`, `bits_per_harmonic_dof`, `bits_per_resolved_cell`, `relu_transitions_per_1000km`, `relu_step_saturation`, `turning_points_per_1000km` | Storage efficiency (bits per resolved feature), geometric fidelity after quantization, and origami crease density along transects. | `linear_cka`, `cosine_p05`, `knn_overlap_at_k` near `1.0`; lower bits per DoF/cell; higher `score_per_mib`; task-appropriate spline density. | Black-box / PyTorch (`relu_transitions`) | Kim & Fridovich-Keil (2025); MoRIC (2025); TINC (2023); SplineCam (2023); Kornblith et al. (2019) |
+| **8. Alignment & Info Imbalance** | `mutual_knn_alignment`, `linear_cka`, `information_imbalance`, `imbalance_emb_to_geo`, `imbalance_geo_to_emb`, `imbalance_asymmetry` | Comparing two atlases of the same planet: whether they agree on neighborhoods (Platonic convergence) and whether one map can reconstruct the other asymmetrically. | High `mutual_knn`/`linear_cka` = convergent space; low `Delta(A->B)` = $A$ predicts $B$; positive geo asymmetry = smooth semantic aliasing; negative = rough yet injective. | Black-box | Huh et al. (ICML 2024); Glielmo et al. (PNAS Nexus 2022); Kornblith et al. (ICML 2019) |
+| **9. Multi-Scale & Pointwise LID** | `lid_land_ocean_ratio`, `lid_p90_p10_ratio`, `within_variance_fraction`, `local_effective_rank_median`, `local_effective_rank_land_ocean_ratio`, `constant_disk_fraction` | Zooming in with 10, 100, and 1,000 km magnifying glasses: parameter-free variance growth, local manifold dimensionality, land-vs-ocean LID split, and discrete grid plateaus. | Smoothly growing `within_variance_fraction`; `~2.0` local rank on smooth spheres at 10 km; `constant_disk_fraction = 0` for continuous INRs; `lid_land_ocean_ratio > 1` = land capacity allocation. | Black-box | Levina & Bickel (NeurIPS 2004); Roy & Vetterli (EUSIPCO 2007) |
 
 ---
 
@@ -494,115 +498,276 @@ for row in drift_rows:
 
 ---
 
-## Full-Zoo Evaluation (41 Models, 31 ONNX Presets)
+## 8. Cross-Model Representation Alignment and Directional Information Imbalance
 
-We evaluated all seven metric families across every non-product standalone encoder in the zoo (`resolve_profile_models('all')`, 41 PyTorch models) on Apple Silicon (`device='mps'`), and ran ONNX quantization drift and rate-resolution analysis across all 31 ONNX presets (`114` model-precision rows) on CPU (`device='cpu'`, `num_threads=4`, `n_points=512`, `k=10`).
+Implemented in [`src/neuralftw/analysis/alignment.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/alignment.py): `mutual_knn_alignment`, `information_imbalance`, `geo_information_imbalance`, `cross_model_alignment`, and `analyze_alignment`.
 
-- **Protocol:** `analyze_geometry(enc, n_points=256, eps_km=10.0, roughness_radius_km=10.0, include_autograd=True, land_mask=True, seed=0)` (with `ad_fd_jacobian_discrepancy` default `eps_km_list=(1.0, 10.0)` and `include_antarctica=True`), `analyze_spectral_and_locality(enc, lmax=48, oversample=2, n_points=1024, k=10, local_km=500.0, far_km=2000.0, seed=0)`, and `geodesic_spline_density(enc, n_transects=8, steps_per_transect=256, arc_km=2000.0, seed=0)`.
-- **Temporal convention:** `month=6` for `climplicit` (256-d monthly output across both PyTorch and ONNX evaluations) and `year=2020` for `mind`, `mind-3072`, `mind-head`, and `terranova-st`, matching [`results/implicit_resolution.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/implicit_resolution.csv) and [`results/intrinsic_dim.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/intrinsic_dim.csv).
+!!! tip "Plain-English Explanation"
+    **What it actually represents.** Every previous metric scores one encoder in isolation. This family lays two different atlases of Earth side by side on the exact same probe locations.
+    **Linear CKA** asks whether both atlases share the same global linear map layout (up to rotation and scaling).
+    **Mutual $k$-NN Alignment** (Platonic Representation Hypothesis, Huh et al., ICML 2024) checks whether both atlases agree on which $k$ places are most similar to every city or biome—even if one atlas twists space nonlinearly.
+    **Directional Information Imbalance** ($\Delta(A \to B)$, Glielmo et al., PNAS Nexus 2022) goes one step further and asks an **asymmetric** question: *if two places are indistinguishable in Atlas A, are they also close in Atlas B?* A detailed topographic map can predict a coarse climate map ($\Delta(\text{topo} \to \text{climate}) \approx 0$), whereas the climate map cannot uniquely recover exact coordinates ($\Delta(\text{climate} \to \text{topo}) \gg 0$) because similar climates recur on different continents.
+
+    **Why it is useful to look at.** Pairwise alignment reveals whether encoders trained on completely different architectures (SH+SIREN, RFF+ReLU, Hash Grid, Voronoi Attention, ViT) and modalities (Sentinel-2, Flickr street photos, iNaturalist species, OpenStreetMap, climate) converge toward a single shared representation of Earth—and whether that convergence holds globally or only over terrestrial land. Meanwhile, plotting $\Delta(\text{emb} \to \text{geo})$ against $\Delta(\text{geo} \to \text{emb})$ partitions every encoder into four clean regimes: bijective coordinate maps (both low), smooth semantic/climate compressors ($\Delta(\text{emb}\to\text{geo}) \gg \Delta(\text{geo}\to\text{emb})$), rough yet location-injective hash/high-frequency fields ($\Delta(\text{geo}\to\text{emb}) > \Delta(\text{emb}\to\text{geo})$), and collapsed/aliased encoders (both high).
+
+### Mathematical Definition
+
+Given two embedding matrices $X \in \mathbb{R}^{N \times D_x}$ and $Y \in \mathbb{R}^{N \times D_y}$ on the same $N$ locations, pairwise distances are computed scale-safely in float64 using either Euclidean chord distance on row-normalized unit vectors (`metric='cosine'`, strictly monotone with cosine distance while preserving precision near zero separation) or shifted max-scaled Euclidean distance (`metric='euclidean'`). Distance ties at the $k$-th neighbor boundary are resolved deterministically via exact expected membership weights $w_i^X(j) \in [0, 1]$ under independent uniform tie-breaking:
+
+- **Mutual $k$-NN alignment (`mutual_knn_alignment`, Huh et al., ICML 2024):**
+
+  $$\operatorname{mKNN}_k(X, Y) = \frac{1}{N k} \sum_{i=1}^{N} \sum_{j \ne i} w_i^X(j)\, w_i^Y(j) \in [0, 1].$$
+
+  Constant representations yield the exact random-chance baseline $k / (N - 1)$ rather than spurious `1.0`.
+
+- **Directional Information Imbalance (`information_imbalance`, Glielmo et al., PNAS Nexus 2022):** letting $r_Y(i, j) \in [1, N - 1]$ be the average neighbor rank of point $j$ from point $i$ in space $Y$ (excluding self),
+
+  $$\Delta(X \to Y) = \frac{2}{N} \cdot \frac{1}{N k} \sum_{i=1}^{N} \sum_{j \ne i} w_i^X(j)\, r_Y(i, j).$$
+
+  $\Delta(X \to Y)$ approaches $(k + 1) / N \to 0$ when $X$ determines local neighborhoods in $Y$, and equals `1.0` when $X$ carries no information about $Y$ (including whenever either space is constant).
+
+- **Geographic Information Imbalance (`geo_information_imbalance`):** evaluates $\Delta(\text{emb} \to \text{geo})$, $\Delta(\text{geo} \to \text{emb})$, and their signed asymmetry $\Delta(\text{emb} \to \text{geo}) - \Delta(\text{geo} \to \text{emb})$ against exact unit-sphere geodesic distances (with exact zero cosine at the poles and ULP-tolerant tie grouping). Note that on unnormalized encoders, the signed asymmetry can vary with `metric` (`'cosine'` vs. `'euclidean'`) and `k`.
+
+- **Pairwise zoo matrices (`cross_model_alignment`, `analyze_alignment`):** computes all $M \times M$ `linear_cka`, `mutual_knn`, and asymmetric `information_imbalance` matrices across a mapping of encoders on a shared jittered equal-area Fibonacci sphere grid (`land_only=False` for global or `land_only=True` for terrestrial Earth), plus per-model `geo_imbalance` in a single shared pass while streaming one target rank matrix at a time ($O(N^2)$ memory).
+
+### Example
+
+```python
+from neuralftw.analysis import analyze_alignment, geo_information_imbalance
+from neuralftw.models import get_model
+
+encoders = {
+    name: get_model(name, device='cpu')
+    for name in ('xyz', 'satclip', 'geoclip', 'sinr')
+}
+res = analyze_alignment(encoders, n_points=512, k_knn=10, land_only=True, seed=0)
+print('Land CKA matrix:\n', res['linear_cka'])
+print('Land Info Imbalance D(i -> j):\n', res['information_imbalance'])
+print('Geo imbalance (satclip):', res['geo_imbalance']['satclip'])
+```
+
+---
+
+## 9. Multi-Scale Local Dimensionality, Variance Decay, and Pointwise LID
+
+Implemented in [`src/neuralftw/analysis/multiscale.py`](https://github.com/taylor-geospatial/neuralftw/blob/main/src/neuralftw/analysis/multiscale.py): `pointwise_local_intrinsic_dim`, `spatial_lid_heterogeneity`, `multiscale_dimensionality`, and `analyze_multiscale`.
+
+!!! tip "Plain-English Explanation"
+    **What it actually represents.** Global intrinsic dimension (`intrinsic_dim.py`) and global effective rank (`spectral.py`) collapse the whole planet and all length scales into single numbers. This family puts two parameter-free magnifying glasses on the representation:
+    **Pointwise Local Intrinsic Dimension (`spatial_lid_heterogeneity`)** measures the local dimensionality at *every* individual terrestrial coordinate (`land_only=True`) and reports both median local dimensionality and within-land spatial heterogeneity (`p90/p10`)—telling apart uniform 2D land sheets (`p90/p10 ≈ 1.6–2.0×`) from encoders that concentrate 3.5×–5.2× higher intrinsic dimensionality onto complex/populated regions (`sled-s2`, `gair`, `mind-3072`, `climplicit`, `nerf-earth`, `tte`). For models trained or defined on the literal entire globe (`land_only=False`), it also reports land-vs-ocean LID ratios (`lid_land_ocean_ratio`).
+    **Multi-Scale Local Dimensionality (`multiscale_dimensionality`)** drops circular patches of radius 10 km, 100 km, and 1,000 km across terrestrial land (filtering every reference point, disk center, and within-disk sample to land when `land_only=True`) and measures (1) the unbiased fraction of total variance occurring *inside* an $r$-km patch (`within_variance_fraction`, exact `1.0` for spatial white noise), (2) how many independent directions the embedding twists through inside a single patch (`local_effective_rank_median` and `local_effective_rank_p90_p10_ratio`), and (3) what fraction of patches are completely flat (`constant_disk_fraction`, catching discrete coordinate grids).
+
+    **Why it is useful to look at.** On a smooth 2D land surface, a 10 km patch should span roughly a 2D tangent plane (`local_effective_rank ≈ 1.5–2.0`). Deviations immediately fingerprint distinct mechanisms: discrete $0.25^\circ$ tokenization makes `terramind-base` drop to `1.1` with `8.2%` constant land disks; high-frequency RFF/NeRF encoders already fold into `4.7–11.8` local dimensions inside 10 km; and **FP16 ONNX activation rounding** inflates `local_effective_rank_10km` by `3.6–4.2×` on ultra-smooth encoders (`csp-fmow`, `csp-inat`) whose true 10 km variation sits below 1 FP16 ULP—a failure invisible to global CKA (`1.00000`) that weight-only INT8/INT4 avoids completely.
+
+### Mathematical Definition
+
+- **Pointwise Local Intrinsic Dimension (`pointwise_local_intrinsic_dim`, `spatial_lid_heterogeneity`, Levina & Bickel, NeurIPS 2004):** for each point $i$ with strictly positive sorted $k$-NN distances $0 < d_1(i) \le \dots \le d_k(i)$,
+
+  $$\widehat{\operatorname{LID}}_k(i) = \left(\frac{1}{k - 1} \sum_{j=1}^{k-1} \ln \frac{d_k(i)}{d_j(i)}\right)^{-1}.$$
+
+  `spatial_lid_heterogeneity` evaluates pointwise LID on an equal-area jittered Fibonacci grid (`land_only=True` restricts all probe coordinates to terrestrial land so ocean extrapolations never enter the $k$-NN graph; `land_only=False` evaluates the full sphere and splits `lid_land_median`, `lid_ocean_median`, and `lid_land_ocean_ratio` for literal full-globe models), reporting `lid_median`, `lid_p90_p10_ratio`, and `zero_distance_fraction`.
+
+- **Parameter-free multi-scale variance and local effective rank (`multiscale_dimensionality`):** evaluates an equal-area reference grid ($N_{\text{global}} = 1024$, shared with LID inside `analyze_multiscale`) and, for each sorted radius $r \in \text{radii\_km}$ (seeded order-independently via `SeedSequence` on `(seed, r)`), samples $M$ equal-area disk centers $\times q$ area-uniform spherical-cap points inside radius $r$ (filtered strictly to land when `land_only=True`):
+  - **Unbiased within-disk variance fraction (`within_variance_fraction`):** uses `ddof=1` on both numerator ($M(q - 1)$) and denominator ($N_{\text{global}} - 1$) so spatial white noise has exact expectation `1.0` at any $q \ge 2$ and $D$:
+
+    $$\operatorname{WVF}(r) = \frac{\frac{1}{M(q - 1)} \sum_{i=1}^{M} \sum_{j=1}^{q} \left\|z_{ij} - \mu_i\right\|_2^2}{\frac{1}{N_{\text{global}} - 1} \sum_{n=1}^{N_{\text{global}}} \left\|z_n - \bar{z}\right\|_2^2}.$$
+
+  - **Local effective rank (`local_effective_rank_median`, `local_effective_rank_p90_p10_ratio`, plus land/ocean splits when `land_only=False`) and `constant_disk_fraction`:** shifts and centers each disk *before* any global scaling (preventing catastrophic cancellation on small-amplitude patches), flags exact zero-residual disks in `constant_disk_fraction`, and computes batched per-disk entropy effective rank $\operatorname{eRank}(\Sigma_i(r))$ (Roy & Vetterli, 2007) directly on unit-scaled per-disk residuals (`0.0` on constant disks).
+
+### Example
+
+```python
+from neuralftw.analysis import analyze_multiscale
+from neuralftw.models import get_model
+
+encoder = get_model('nerf-earth', device='cpu')
+ms = analyze_multiscale(
+    encoder,
+    radii_km=(10.0, 100.0, 1000.0),
+    n_centers=256,
+    n_samples_per_disk=16,
+    land_only=True,
+    include_antarctica=False,
+    seed=0,
+)
+print(
+    f'Land LID={ms["lid"]["lid_median"]:.2f} (p90/p10={ms["lid"]["lid_p90_p10_ratio"]:.2f}x), '
+    f'WVF@100km={ms["per_scale"][100.0]["within_variance_fraction"]:.3f}, '
+    f'local_eRank@1000km={ms["per_scale"][1000.0]["local_effective_rank_median"]:.2f}'
+)
+```
+
+---
+
+## Full-Zoo Evaluation (41 Models, 31 ONNX Presets — Terrestrial Land Protocol)
+
+Because 33 of the 35 pretrained neural encoders in the zoo were trained exclusively or overwhelmingly on **terrestrial land** (Sentinel-2 land tiles, Flickr geotagged photos, iNaturalist observations, CHELSA land climate, OSM graphs, HydroSHEDS river basins, MajorTOM/AlphaEarth land mosaics, Wikipedia/Overture labels), evaluating them over open ocean (71% of Earth's surface) mixes in out-of-distribution water extrapolations that severely dilute rank, locality, alignment, and multi-scale dimensionality. Only **8 models** span the literal entire globe (the 6 closed-form analytic baselines `xyz`, `sincos`, `nerf`, `spherical-harmonics`, `sh40`, `rff3072`, plus `terranova` and `terranova-st` trained on full-Earth WorldTensor including ocean variables and open-ocean `OCN` support).
+
+- **Terrestrial apples-to-apples protocol:** All 41 PyTorch encoders (Apple Silicon `device='mps'`) and all 31 ONNX presets (`114` rows, `device='cpu'`, `num_threads=4`) are evaluated strictly on **ice-free terrestrial land** (`land_only=True, include_antarctica=False`), matching [`results/implicit_resolution.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/implicit_resolution.csv) and [`results/intrinsic_dim.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/intrinsic_dim.csv): `analyze_geometry(..., n_points=256, eps_km=10.0, roughness_radius_km=10.0, include_autograd=True, land_only=True, include_antarctica=False, seed=0)` (with Chukotka land antimeridian crossings and Arctic vs. tropical land polar ratios), `analyze_spectral_and_locality(..., n_points=1024, k=10, local_km=500.0, far_km=2000.0, land_only=True, include_antarctica=False, seed=0)`, `geodesic_spline_density(..., n_transects=8, steps_per_transect=256, arc_km=2000.0, land_only=True, include_antarctica=False, seed=0)`, `analyze_alignment(..., n_points=1024, k_knn=10, k_imbalance=1, metric='cosine', land_only=True, include_antarctica=False, seed=0)`, and `analyze_multiscale(..., radii_km=(10.0, 100.0, 1000.0), n_centers=256, n_samples_per_disk=16, n_points=1024, lid_k=20, land_only=True, include_antarctica=False, seed=0)` (with every reference point, disk center, and within-disk sample filtered to land).
+- **Full-globe-only metrics:** Ocean-dependent diagnostics (`spatial_adaptivity_index`, `l_95` / full-sphere SHT `lmax=48, oversample=2`, `global_lid_land_ocean_ratio`, `bits_per_harmonic_dof`, and full-globe pairwise alignment) are computed **exclusively** for the 8 `full_globe` models and left blank (`—`) for the 33 land-trained encoders.
+- **Temporal convention:** `month=6` for `climplicit` (256-d monthly output across both PyTorch and ONNX evaluations) and `year=2020` for `mind`, `mind-3072`, `mind-head`, and `terranova-st`.
 - **MPS & autograd coverage:** All 41 PyTorch encoders ran natively on MPS with zero CPU fallbacks. Double-backward `tangent_jacobian_autograd` succeeded on 40 of 41 encoders (`autograd_ok=True`); `terramind-base` is non-differentiable (`autograd_ok=False`) because its $0.25^\circ$ discrete coordinate tokenizer disconnects `(lon, lat)` from the ViT backbone.
-- **Raw CSVs:** Full 64-column per-model outputs are stored in [`results/inr_metrics.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/inr_metrics.csv) and all 114 quantization and rate-resolution rows (17 columns) in [`results/inr_quantization_drift.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/inr_quantization_drift.csv).
+- **Raw CSVs:** [`results/inr_metrics.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/inr_metrics.csv), [`results/inr_quantization_drift.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/inr_quantization_drift.csv), [`results/inr_multiscale_and_alignment.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/inr_multiscale_and_alignment.csv), [`results/inr_alignment_pairwise.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/inr_alignment_pairwise.csv) (`1,681` terrestrial `41 × 41` pairs + `64` full-globe `8 × 8` pairs), and [`results/inr_quantization_multiscale_alignment.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/inr_quantization_multiscale_alignment.csv).
 
-### Geometry, Spectral, Locality, and Spline Metrics (41 Models, `device='mps'`)
+### Geometry, Spectral, Locality, and Spline Metrics (41 Models, Terrestrial Land, `device='mps'`)
 
-| Model | Architecture | Local Lipschitz (med / km) | Anisotropy (med) | SAI (land/ocean) | Seam Jump | Polar Mag | AD-FD | $\ell_{95}$ | $\alpha$-ReQ | RankMe | Unif. | Geo kNN Recall | ReLU Cross / 1k km | Turning Pts / 1k km |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `climplicit` | Planar lon/lat + H-SIREN | 0.07634 | 1.99 | 1.04 | 32.11 | 2.62 | 0.0066 | 40 | 1.59 | 21.40 | -2.79 | 0.201 | — | 9.5 |
-| `csp-fmow` | Multiscale sin/cos + GELU | 0.00046 | 2.17 | 1.13 | 1034.09 | 2.84 | 0.0068 | 7 | 2.89 | 4.50 | -0.01 | 0.773 | — | 0.5 |
-| `csp-inat` | Multiscale sin/cos + ReLU | 0.00390 | 4.38 | 0.91 | 1667.74 | 2.14 | 0.0049 | 5 | 3.30 | 1.53 | -0.02 | 0.580 | 8.4 | 0.3 |
-| `gair` | Multi-scale RFF + ReLU | 0.04040 | 1.27 | 0.99 | 1.68 | 0.93 | 0.5734 | 27 | 1.66 | 20.60 | -3.13 | 0.095 | 123,235 | 71.3 |
-| `galileo-tiny` | 3D XYZ + ViT (EO FM) | 0.00138 | 2.43 | 1.60 | 1.00 | 0.36 | 0.0008 | 14 | 2.18 | 13.65 | -0.34 | 0.597 | — | 0.5 |
-| `galileo-tiny-dec` | 3D XYZ + ViT Decoder (EO FM) | 0.00146 | 2.99 | 1.58 | 1.00 | 0.53 | 0.0025 | 16 | 2.22 | 11.08 | -0.12 | 0.533 | — | 0.6 |
-| `geoclip` | Multi-scale RFF + ReLU | 0.01233 | 1.19 | 1.00 | 2.13 | 1.04 | 0.6447 | 43 | 1.23 | 179.61 | -3.20 | 0.429 | 118,135 | 75.8 |
-| `geoclosp` | SH ($L=10$) + SIREN | 0.00059 | 2.09 | 1.73 | 1.00 | 1.85 | 0.0004 | 16 | 3.53 | 7.34 | -1.09 | 0.438 | — | 0.6 |
-| `gtloc` | Multi-scale RFF + ReLU | 0.01650 | 1.18 | 0.99 | 2.99 | 1.07 | 0.6671 | 40 | 1.27 | 148.19 | -3.25 | 0.496 | 122,674 | 77.6 |
-| `hydroloc` | Equal-Earth + ReSIREN | 0.09982 | 1.61 | 0.96 | 74.58 | 1.52 | 0.0011 | 37 | 1.22 | 230.52 | -3.89 | 0.770 | — | 2.6 |
-| `le-sinr` | Sin/Cos + Residual ReLU | 0.01330 | 2.29 | 0.94 | 1.00 | 2.09 | 0.0273 | 12 | 2.02 | 10.01 | -1.59 | 0.639 | 222.9 | 4.6 |
-| `mind` | Equal-Earth + ReSIREN | 0.17124 | 1.69 | 1.37 | 39.64 | 2.34 | 0.0207 | 33 | 0.92 | 41.30 | -3.69 | 0.580 | — | 13.2 |
-| `mind-3072` | Equal-Earth + ReSIREN | 1.80368 | 1.61 | 1.33 | 26.51 | 2.15 | 0.0336 | 44 | 0.89 | 607.00 | -3.98 | 0.732 | — | 16.1 |
-| `mind-head` | Equal-Earth + ReSIREN | 0.24126 | 1.79 | 1.65 | 29.50 | 2.18 | 0.0286 | 36 | 1.41 | 24.71 | -3.44 | 0.359 | — | 16.5 |
-| `nerf` | Analytic NeRF PE | 0.35909 | 1.25 | 1.01 | 1.00 | 1.03 | 0.9896 | 46 | 0.33 | 90.13 | -3.91 | 0.139 | — | 28.8 |
-| `nerf-earth` | Spherical Hash Grid + SIREN | 0.00226 | 2.01 | 10.45 | 1.11 | 1.02 | 0.8146 | 33 | 1.99 | 11.89 | -0.73 | 0.400 | — | 63.0 |
-| `nerf-earth-hashgrid-depth4` | Spherical Hash Grid + SIREN | 0.00094 | 1.90 | 2.05 | 0.85 | 0.77 | 0.1334 | 6 | 2.45 | 17.01 | -2.44 | 0.831 | — | 23.1 |
-| `nerf-earth-smooth-global` | Spherical Hash Grid + SIREN | 0.00161 | 1.68 | 1.39 | 0.77 | 0.83 | 0.1609 | 5 | 2.45 | 12.06 | -2.10 | 0.828 | — | 24.4 |
-| `osmgraphclip` | SH ($L=40$) + SIREN | 0.21185 | 1.38 | 0.90 | 0.99 | 1.05 | 0.0027 | 42 | 2.72 | 19.54 | -3.13 | 0.186 | — | 4.6 |
-| `osmgraphclip-a-l10` | SH ($L=10$) + SIREN | 0.04459 | 1.39 | 1.37 | 1.00 | 0.99 | 0.0003 | 15 | 2.54 | 16.31 | -2.54 | 0.722 | — | 0.7 |
-| `osmgraphclip-a-l40` | SH ($L=40$) + SIREN | 0.20470 | 1.44 | 1.03 | 1.00 | 1.15 | 0.0012 | 40 | 3.15 | 20.39 | -3.36 | 0.181 | — | 2.9 |
-| `osmgraphclip-ms-l10` | SH ($L=10$) + SIREN | 0.03444 | 1.43 | 1.17 | 1.00 | 0.89 | 0.0003 | 19 | 2.14 | 22.24 | -2.57 | 0.667 | — | 0.9 |
-| `rff3072` | Analytic multi-scale RFF | 0.56120 | 1.02 | 1.00 | 1.00 | 0.99 | 0.0408 | 42 | 0.98 | 514.16 | -3.87 | 0.921 | — | 2.3 |
-| `satclip` | SH ($L=40$) + SIREN | 0.13791 | 1.44 | 1.08 | 0.99 | 1.08 | 0.0009 | 39 | 2.45 | 30.16 | -3.20 | 0.187 | — | 2.4 |
-| `satclip-resnet18-l10` | SH ($L=10$) + SIREN | 0.02608 | 1.55 | 1.45 | 1.00 | 1.12 | 0.0004 | 15 | 2.04 | 27.59 | -2.12 | 0.713 | — | 0.7 |
-| `satclip-resnet18-l40` | SH ($L=40$) + SIREN | 0.11574 | 1.48 | 1.11 | 1.01 | 1.02 | 0.0008 | 39 | 2.29 | 33.36 | -3.15 | 0.183 | — | 2.2 |
-| `satclip-resnet50-l10` | SH ($L=10$) + SIREN | 0.02474 | 1.54 | 1.55 | 1.00 | 1.20 | 0.0004 | 15 | 2.07 | 33.67 | -2.31 | 0.751 | — | 0.6 |
-| `satclip-resnet50-l40` | SH ($L=40$) + SIREN | 0.12356 | 1.44 | 1.13 | 1.00 | 1.03 | 0.0008 | 39 | 2.43 | 35.82 | -3.27 | 0.193 | — | 2.1 |
-| `satclip-vit16-l10` | SH ($L=10$) + SIREN | 0.02718 | 1.60 | 1.52 | 1.00 | 1.01 | 0.0004 | 15 | 2.11 | 23.04 | -2.06 | 0.694 | — | 0.7 |
-| `sh40` | Analytic SH ($L=40$) | 0.04106 | 1.10 | 1.00 | 1.00 | 1.28 | 0.0004 | 39 | 0.87 | 622.35 | -3.96 | 0.218 | — | 1.3 |
-| `sincos` | Analytic planar sin/cos | 0.00019 | 1.19 | 0.96 | 1.00 | 5.44 | 0.0001 | 3 | 1.39 | 3.31 | -1.68 | 0.896 | — | 0.1 |
-| `sinr` | Sin/Cos + Residual ReLU | 0.01164 | 2.73 | 0.85 | 1.01 | 2.89 | 0.0249 | 7 | 1.87 | 5.12 | -2.05 | 0.626 | 170.2 | 0.9 |
-| `sled` | Multi-scale RFF + ReLU | 0.03348 | 2.13 | 1.33 | 49.68 | 2.80 | 0.0618 | 39 | 2.08 | 36.01 | -2.07 | 0.262 | 4,390 | 8.9 |
-| `sled-s2` | Multi-scale RFF + ReLU | 0.03784 | 2.05 | 1.46 | 45.28 | 3.06 | 0.0697 | 38 | 1.98 | 41.44 | -2.36 | 0.282 | 4,941 | 9.6 |
-| `spherical-harmonics` | Analytic SH ($L=3$) | 0.00034 | 1.00 | 1.00 | 1.00 | 1.00 | 0.0001 | 3 | 0.14 | 14.90 | -2.94 | 1.000 | — | 0.2 |
-| `taxabind` | Multi-scale RFF + ReLU | 0.00833 | 1.24 | 1.00 | 2.39 | 1.07 | 0.6697 | 30 | 1.48 | 17.60 | -1.74 | 0.359 | 102,636 | 77.6 |
-| `terramind-base` | 0.25-deg Tokenized ViT (EO FM) | 0.01489 | 3.89 | 1.01 | 0.38 | 0.86 | — | 40 | 2.34 | 3.07 | -0.00 | 0.094 | — | 35.2 |
-| `terranova` | WIRE-UNet + Hash Grid | 0.08142 | 1.81 | 3.93 | 0.67 | 2.04 | 0.2356 | 38 | 0.69 | 44.01 | -3.76 | 0.330 | — | 28.1 |
-| `terranova-st` | WIRE-UNet + Hash Grid + ST Cross-Attn | 0.07051 | 1.77 | 3.54 | 0.70 | 2.00 | 0.2281 | 38 | 0.79 | 41.92 | -3.56 | 0.340 | — | 27.6 |
-| `tte` | Spherical Voronoi + Register Attn | 0.00141 | 2.29 | 2.99 | 1.00 | 1.73 | 0.0302 | 32 | 2.02 | 52.61 | -2.75 | 0.550 | 578.1 | 4.1 |
-| `xyz` | Analytic 3D unit vector | 0.00016 | 1.00 | 1.00 | 1.00 | 1.00 | 0.0001 | 1 | 0.05 | 3.00 | -2.08 | 1.000 | — | 0.1 |
+| Model | Domain | Architecture | Lip. (med / km) | Land Grad p95/med | SAI* | Seam Jump | Polar Mag | AD-FD | $\ell_{95}$* | $\alpha$-ReQ | RankMe | Unif. | Geo kNN Recall | ReLU Cross / 1k km | Turning Pts / 1k km |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `climplicit` | land | Planar lon/lat + H-SIREN | 0.07234 | 3.54× | — | 24.16 | 2.09 | 0.0083 | — | 1.59 | 15.61 | -2.56 | 0.355 | — | 8.2 |
+| `csp-fmow` | land | Multiscale sin/cos + GELU | 0.00049 | 1.46× | — | 1138.29 | 2.09 | 0.0062 | — | 2.95 | 3.74 | -0.01 | 0.769 | — | 0.4 |
+| `csp-inat` | land | Multiscale sin/cos + ReLU | 0.00352 | 1.75× | — | 1845.68 | 1.26 | 0.0053 | — | 3.74 | 1.38 | -0.02 | 0.635 | 6.1 | 0.3 |
+| `gair` | land | Multi-scale RFF + ReLU | 0.04038 | 1.23× | — | 7.57 | 0.94 | 0.5717 | — | 1.65 | 12.69 | -3.19 | 0.107 | 103,983.8 | 66.4 |
+| `galileo-tiny` | land | 3D XYZ + ViT (EO FM) | 0.00222 | 3.12× | — | 1.00 | 0.15 | 0.0005 | — | 2.19 | 12.34 | -0.31 | 0.661 | — | 1.2 |
+| `galileo-tiny-dec` | land | 3D XYZ + ViT Decoder (EO FM) | 0.00217 | 3.34× | — | 1.00 | 0.15 | 0.0017 | — | 2.24 | 11.58 | -0.10 | 0.572 | — | 1.2 |
+| `geoclip` | land | Multi-scale RFF + ReLU | 0.01222 | 1.15× | — | 2.62 | 1.02 | 0.6406 | — | 1.25 | 152.26 | -3.26 | 0.490 | 99,676.9 | 73.0 |
+| `geoclosp` | land | SH (L=10) + SIREN | 0.00098 | 2.22× | — | 1.00 | 0.85 | 0.0003 | — | 3.13 | 6.99 | -1.67 | 0.573 | — | 0.7 |
+| `gtloc` | land | Multi-scale RFF + ReLU | 0.01652 | 1.13× | — | 4.00 | 1.05 | 0.6663 | — | 1.25 | 167.47 | -3.40 | 0.529 | 106,332.2 | 76.2 |
+| `hydroloc` | land | Equal-Earth + ReSIREN | 0.09738 | 1.49× | — | 114.62 | 1.57 | 0.0010 | — | 1.46 | 150.60 | -3.69 | 0.813 | — | 1.8 |
+| `le-sinr` | land | Sin/Cos + Residual ReLU | 0.01280 | 3.34× | — | 1.00 | 1.66 | 0.0364 | — | 2.00 | 22.27 | -2.04 | 0.712 | 213.2 | 4.8 |
+| `mind` | land | Equal-Earth + ReSIREN | 0.20091 | 1.95× | — | 27.97 | 1.82 | 0.0296 | — | 1.14 | 33.77 | -3.28 | 0.652 | — | 14.5 |
+| `mind-3072` | land | Equal-Earth + ReSIREN | 2.10665 | 1.46× | — | 24.78 | 1.73 | 0.0432 | — | 0.89 | 594.18 | -3.95 | 0.793 | — | 16.5 |
+| `mind-head` | land | Equal-Earth + ReSIREN | 0.34553 | 2.49× | — | 22.83 | 1.62 | 0.0342 | — | 1.59 | 21.65 | -3.13 | 0.390 | — | 17.2 |
+| `nerf` | globe | Analytic NeRF PE | 0.36030 | 1.10× | 1.01 | 1.00 | 1.03 | 0.9918 | 46 | 0.38 | 88.40 | -3.87 | 0.177 | — | 29.6 |
+| `nerf-earth` | land | Spherical Hash Grid + SIREN | 0.01102 | 2.41× | — | 0.98 | 0.68 | 0.7146 | — | 2.05 | 44.37 | -0.97 | 0.478 | — | 68.3 |
+| `nerf-earth-hashgrid-depth4` | land | Spherical Hash Grid + SIREN | 0.00172 | 3.14× | — | 0.96 | 1.16 | 0.1286 | — | 2.49 | 16.56 | -2.61 | 0.804 | — | 22.7 |
+| `nerf-earth-smooth-global` | land | Spherical Hash Grid + SIREN | 0.00216 | 1.80× | — | 0.85 | 1.05 | 0.1551 | — | 2.40 | 9.49 | -2.08 | 0.777 | — | 23.9 |
+| `osmgraphclip` | land | SH (L=40) + SIREN | 0.19481 | 1.36× | — | 1.00 | 0.84 | 0.0027 | — | 2.90 | 15.92 | -3.19 | 0.477 | — | 4.4 |
+| `osmgraphclip-a-l10` | land | SH (L=10) + SIREN | 0.05930 | 1.37× | — | 1.00 | 0.88 | 0.0003 | — | 2.75 | 15.88 | -3.23 | 0.837 | — | 0.7 |
+| `osmgraphclip-a-l40` | land | SH (L=40) + SIREN | 0.21868 | 1.40× | — | 1.00 | 1.20 | 0.0013 | — | 2.19 | 20.46 | -3.56 | 0.510 | — | 2.8 |
+| `osmgraphclip-ms-l10` | land | SH (L=10) + SIREN | 0.04044 | 1.64× | — | 1.00 | 0.81 | 0.0003 | — | 2.27 | 16.92 | -2.99 | 0.775 | — | 0.8 |
+| `rff3072` | globe | Analytic multi-scale RFF | 0.56128 | 1.01× | 1.00 | 1.00 | 1.00 | 0.0412 | 42 | 1.05 | 411.21 | -3.76 | 0.935 | — | 2.3 |
+| `satclip` | land | SH (L=40) + SIREN | 0.13753 | 1.64× | — | 1.00 | 1.05 | 0.0011 | — | 2.49 | 28.60 | -3.46 | 0.455 | — | 2.5 |
+| `satclip-resnet18-l10` | land | SH (L=10) + SIREN | 0.03525 | 1.57× | — | 1.00 | 0.78 | 0.0003 | — | 2.18 | 22.64 | -2.87 | 0.764 | — | 0.7 |
+| `satclip-resnet18-l40` | land | SH (L=40) + SIREN | 0.12350 | 1.65× | — | 1.00 | 1.05 | 0.0009 | — | 2.33 | 33.11 | -3.51 | 0.462 | — | 2.2 |
+| `satclip-resnet50-l10` | land | SH (L=10) + SIREN | 0.03413 | 1.44× | — | 1.00 | 0.92 | 0.0003 | — | 2.18 | 28.67 | -3.00 | 0.786 | — | 0.7 |
+| `satclip-resnet50-l40` | land | SH (L=40) + SIREN | 0.13223 | 1.58× | — | 1.00 | 1.13 | 0.0009 | — | 2.47 | 35.79 | -3.58 | 0.477 | — | 2.2 |
+| `satclip-vit16-l10` | land | SH (L=10) + SIREN | 0.03793 | 1.60× | — | 1.00 | 0.69 | 0.0003 | — | 2.27 | 19.58 | -2.79 | 0.743 | — | 0.7 |
+| `sh40` | globe | Analytic SH (L=40) | 0.04104 | 1.09× | 0.99 | 1.00 | 1.26 | 0.0004 | 39 | 0.94 | 427.53 | -3.93 | 0.489 | — | 1.1 |
+| `sincos` | globe | Analytic planar sin/cos | 0.00019 | 1.95× | 0.93 | 1.00 | 4.77 | 0.0001 | 3 | 2.21 | 2.94 | -1.36 | 0.909 | — | 0.1 |
+| `sinr` | land | Sin/Cos + Residual ReLU | 0.01038 | 3.91× | — | 1.00 | 1.26 | 0.0364 | — | 1.78 | 21.60 | -2.45 | 0.680 | 166.0 | 0.8 |
+| `sled` | land | Multi-scale RFF + ReLU | 0.03483 | 3.15× | — | 73.51 | 2.22 | 0.0596 | — | 2.11 | 33.61 | -2.30 | 0.421 | 3,113.0 | 7.2 |
+| `sled-s2` | land | Multi-scale RFF + ReLU | 0.04140 | 3.08× | — | 63.72 | 2.42 | 0.0637 | — | 2.00 | 37.46 | -2.65 | 0.436 | 3,388.6 | 7.4 |
+| `spherical-harmonics` | globe | Analytic SH (L=3) | 0.00034 | 1.00× | 1.00 | 1.00 | 1.00 | 0.0001 | 3 | 1.63 | 9.67 | -2.39 | 1.000 | — | 0.1 |
+| `taxabind` | land | Multi-scale RFF + ReLU | 0.00834 | 1.20× | — | 2.32 | 1.03 | 0.6728 | — | 1.48 | 73.56 | -2.81 | 0.375 | 86,713.8 | 76.1 |
+| `terramind-base` | land | 0.25-deg Tokenized ViT (EO FM) | 0.01491 | 2.11× | — | 0.28 | 1.01 | — | — | 2.34 | 3.37 | -0.00 | 0.111 | — | 23.8 |
+| `terranova` | globe | WIRE-UNet + Hash Grid | 0.24112 | 1.98× | 3.84 | 0.80 | 1.50 | 0.2461 | 38 | 0.60 | 46.64 | -3.75 | 0.458 | — | 32.5 |
+| `terranova-st` | globe | WIRE-UNet + Hash Grid + ST Cross-Attn | 0.19510 | 1.93× | 3.52 | 0.79 | 1.49 | 0.2429 | 38 | 0.61 | 45.74 | -3.57 | 0.521 | — | 32.0 |
+| `tte` | land | Spherical Voronoi + Register Attn | 0.00338 | 2.79× | — | 1.01 | 1.31 | 0.0483 | — | 2.03 | 64.65 | -3.53 | 0.577 | 819.3 | 5.1 |
+| `xyz` | globe | Analytic 3D unit vector | 0.00016 | 1.00× | 1.00 | 1.00 | 1.00 | 0.0001 | 1 | 0.68 | 2.86 | -1.60 | 1.000 | — | 0.0 |
 
-### ONNX Quantization Drift & Rate-Resolution (31 Presets, 114 Rows, `device='cpu'`)
+*`SAI*` (land/ocean Lipschitz ratio) and $\ell_{95}$* (full-sphere SHT) are reported exclusively for the 8 literal full-globe models.
 
-Across the 31 ONNX presets, 27 provide all four precisions (`fp32` reference plus `fp16`, `int8`, `int4`), `mind` and `mind-3072` start from `int8` reference (`int8`, `int4`), and `terranova` and `terranova-st` ship `fp32` only. Rate-resolution metrics join ONNX on-disk sizes with $\ell_{95}$ from [`results/inr_metrics.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/inr_metrics.csv) and `half_sill_km` from [`results/implicit_resolution.csv`](https://github.com/taylor-geospatial/neuralftw/blob/main/results/implicit_resolution.csv).
+### ONNX Quantization Drift & Rate-Resolution (31 Presets, Terrestrial Land, `device='cpu'`)
 
-#### Median Drift by Quantization Tier (Non-Reference Rows)
+#### Median Drift by Quantization Tier (Non-Reference Rows, Terrestrial Land)
 
-| Precision | Presets | Median Compression | Median Cosine Mean | Median Cosine $p_{05}$ | Median Rel. $L_2$ Err | Median Linear CKA | Median kNN@10 | Median Bits / SH DoF | Median Bits / Cell |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `fp16` | 27 | 1.83× | 1.000000 | 1.000000 | 0.00034 | 1.000000 | 0.9996 | 55,204 | 96,420 |
-| `int8` | 27 | 2.94× | 0.999978 | 0.999949 | 0.00592 | 0.999991 | 0.9955 | 31,830 | 69,647 |
-| `int4` | 29 | 3.82× | 0.995784 | 0.992009 | 0.08799 | 0.998514 | 0.9420 | 23,833 | 56,587 |
+| Precision | Presets | Median Compression | Median Cosine Mean | Median Cosine $p_{05}$ | Median Rel. $L_2$ Err | Median Linear CKA | Median Land kNN@10 | Median Bits / Cell |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `fp16` | 27 | 1.83× | 1.000000 | 1.000000 | 0.00036 | 1.000000 | 0.9996 | 96,420 |
+| `int8` | 27 | 2.94× | 0.999974 | 0.999951 | 0.00676 | 0.999989 | 0.9953 | 69,647 |
+| `int4` | 29 | 3.82× | 0.995652 | 0.992403 | 0.08936 | 0.997974 | 0.9520 | 56,587 |
 
-#### Per-Preset Quantization Drift & Rate-Resolution (31 ONNX Presets)
+#### Per-Preset Quantization Drift & Rate-Resolution (31 ONNX Presets, Terrestrial Land)
 
-| Model | Ref | Ref (MiB) | INT4 (MiB) | INT4 Comp. | INT8 Rel. $L_2$ | INT8 kNN@10 | INT4 Cos Mean | INT4 Cos $p_{05}$ | INT4 Rel. $L_2$ | INT4 CKA | INT4 kNN@10 | Ref Bits / SH DoF | INT4 Bits / SH DoF | INT4 Bits / Cell |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `climplicit` | `fp32` | 15.65 | 2.62 | 5.98× | 0.02661 | 0.951 | 0.930551 | 0.815640 | 0.33300 | 0.934375 | 0.543 | 78,080 | 13,053 | 44,531 |
-| `csp-fmow` | `fp32` | 0.81 | 0.17 | 4.82× | 0.00312 | 0.992 | 0.997107 | 0.996655 | 0.07601 | 0.993251 | 0.950 | 106,186 | 22,037 | 28,739 |
-| `csp-inat` | `fp32` | 0.79 | 0.15 | 5.15× | 0.00321 | 0.978 | 0.999717 | 0.999436 | 0.04780 | 0.990877 | 0.780 | 184,590 | 35,836 | 29,114 |
-| `gair` | `fp32` | 39.20 | 6.40 | 6.13× | 0.00847 | 0.985 | 0.989767 | 0.982916 | 0.11953 | 0.999567 | 0.853 | 419,391 | 68,472 | 503,827 |
-| `geoclip` | `fp32` | 36.20 | 5.92 | 6.11× | 0.01252 | 0.988 | 0.983358 | 0.976401 | 0.18091 | 0.990804 | 0.851 | 156,848 | 25,654 | 5,895 |
-| `geoclosp` | `fp32` | 2.42 | 0.63 | 3.82× | 0.00592 | 0.989 | 0.996234 | 0.990961 | 0.07951 | 0.994012 | 0.873 | 70,346 | 18,402 | 43,291 |
-| `gtloc` | `fp32` | 36.19 | 5.92 | 6.11× | 0.01248 | 0.990 | 0.982765 | 0.973263 | 0.17750 | 0.994167 | 0.868 | 180,588 | 29,546 | 9,671 |
-| `hydroloc` | `fp32` | 4.07 | 0.70 | 5.83× | 0.01522 | 0.996 | 0.977205 | 0.972365 | 0.21311 | 0.989519 | 0.925 | 23,640 | 4,058 | 15,348 |
-| `le-sinr` | `fp32` | 2.33 | 0.42 | 5.53× | 0.01522 | 0.987 | 0.978489 | 0.948557 | 0.20015 | 0.989857 | 0.858 | 115,699 | 20,908 | 48,907 |
-| `mind` | `int8` | 112.49 | 69.46 | 1.62× | — | — | 0.965896 | 0.912697 | 0.22008 | 0.980410 | 0.804 | 816,290 | 504,030 | 3,427,410 |
-| `mind-3072` | `int8` | 112.49 | 69.46 | 1.62× | — | — | 0.889555 | 0.846625 | 0.46248 | 0.981946 | 0.785 | 465,991 | 287,733 | 151,758 |
-| `nerf-earth` | `fp32` | 4306.15 | 611.47 | 7.04× | 0.00548 | 0.986 | 0.999543 | 0.998638 | 0.02798 | 0.999817 | 0.960 | 31,247,935 | 4,437,194 | 13,167,283 |
-| `nerf-earth-hashgrid-depth4` | `fp32` | 7.36 | 1.84 | 4.00× | 0.01729 | 0.997 | 0.957994 | 0.870108 | 0.26332 | 0.989113 | 0.971 | 1,260,350 | 315,044 | 223,299 |
-| `nerf-earth-smooth-global` | `fp32` | 6.36 | 1.68 | 3.79× | 0.01104 | 0.999 | 0.983649 | 0.965783 | 0.17504 | 0.998374 | 0.981 | 1,480,998 | 390,370 | 239,887 |
-| `osmgraphclip` | `fp32` | 5.98 | 4.51 | 1.33× | 0.00227 | 0.997 | 0.999478 | 0.999087 | 0.03060 | 0.999788 | 0.970 | 27,134 | 20,441 | 68,710 |
-| `osmgraphclip-a-l10` | `fp32` | 2.04 | 0.73 | 2.81× | 0.00216 | 0.999 | 0.999552 | 0.999371 | 0.02980 | 0.999804 | 0.981 | 66,980 | 23,833 | 54,216 |
-| `osmgraphclip-a-l40` | `fp32` | 5.98 | 4.51 | 1.33× | 0.00166 | 0.998 | 0.999723 | 0.999565 | 0.02288 | 0.999859 | 0.979 | 29,846 | 22,483 | 41,346 |
-| `osmgraphclip-ms-l10` | `fp32` | 2.04 | 0.73 | 2.81× | 0.00307 | 0.997 | 0.999066 | 0.998509 | 0.04232 | 0.999700 | 0.977 | 42,867 | 15,253 | 54,317 |
-| `satclip` | `fp32` | 5.96 | 4.48 | 1.33× | 0.00230 | 0.998 | 0.999416 | 0.999235 | 0.03384 | 0.999796 | 0.974 | 31,239 | 23,505 | 43,324 |
-| `satclip-resnet18-l10` | `fp32` | 2.04 | 0.72 | 2.82× | 0.00329 | 0.999 | 0.998881 | 0.998531 | 0.04704 | 0.999723 | 0.976 | 66,793 | 23,648 | 57,701 |
-| `satclip-resnet18-l40` | `fp32` | 5.96 | 4.48 | 1.33× | 0.00242 | 0.998 | 0.999345 | 0.999166 | 0.03600 | 0.999790 | 0.977 | 31,239 | 23,505 | 43,823 |
-| `satclip-resnet50-l10` | `fp32` | 2.04 | 0.72 | 2.82× | 0.00345 | 0.998 | 0.998745 | 0.998406 | 0.04989 | 0.999692 | 0.980 | 66,793 | 23,648 | 56,587 |
-| `satclip-resnet50-l40` | `fp32` | 5.96 | 4.48 | 1.33× | 0.00236 | 0.997 | 0.999383 | 0.999173 | 0.03490 | 0.999764 | 0.972 | 31,239 | 23,505 | 43,380 |
-| `satclip-vit16-l10` | `fp32` | 2.04 | 0.72 | 2.82× | 0.00293 | 0.998 | 0.999083 | 0.998827 | 0.04261 | 0.999796 | 0.979 | 66,793 | 23,648 | 59,714 |
-| `sinr` | `fp32` | 2.08 | 0.38 | 5.48× | 0.01194 | 0.987 | 0.975937 | 0.913975 | 0.14952 | 0.998777 | 0.867 | 273,072 | 49,796 | 57,997 |
-| `sled` | `fp32` | 54.16 | 8.78 | 6.17× | 0.00703 | 0.991 | 0.995784 | 0.992956 | 0.08799 | 0.997856 | 0.898 | 283,976 | 46,037 | 130,215 |
-| `sled-s2` | `fp32` | 54.16 | 8.78 | 6.17× | 0.00745 | 0.989 | 0.995226 | 0.992009 | 0.09339 | 0.998514 | 0.903 | 298,726 | 48,428 | 156,715 |
-| `taxabind` | `fp32` | 36.20 | 5.92 | 6.11× | 0.00884 | 0.987 | 0.989175 | 0.976111 | 0.12436 | 0.998856 | 0.870 | 315,982 | 51,682 | 95,770 |
-| `terranova` | `fp32` | 193.15 | — | — | — | — | — | — | — | — | — | 1,065,244 | — | — |
-| `terranova-st` | `fp32` | 589.33 | — | — | — | — | — | — | — | — | — | 3,250,249 | — | — |
-| `tte` | `fp32` | 13.14 | 7.37 | 1.78× | 0.01652 | 0.996 | 0.976257 | 0.958739 | 0.21403 | 0.995781 | 0.942 | 101,231 | 56,753 | 100,437 |
+| Model | Ref | Ref (MiB) | INT4 (MiB) | INT4 Comp. | INT8 Rel. $L_2$ | INT8 kNN@10 | INT4 Cos Mean | INT4 Cos $p_{05}$ | INT4 Rel. $L_2$ | INT4 CKA | INT4 kNN@10 | Ref Bits / Cell | INT4 Bits / Cell |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `climplicit` | `fp32` | 15.65 | 2.62 | 5.98× | 0.01877 | 0.972 | 0.957841 | 0.900136 | 0.24762 | 0.983793 | 0.693 | 266,364 | 44,531 |
+| `csp-fmow` | `fp32` | 0.81 | 0.17 | 4.82× | 0.00322 | 0.995 | 0.997026 | 0.996577 | 0.07721 | 0.992428 | 0.969 | 138,478 | 28,739 |
+| `csp-inat` | `fp32` | 0.79 | 0.15 | 5.15× | 0.00345 | 0.984 | 0.999757 | 0.999465 | 0.04234 | 0.994410 | 0.867 | 149,968 | 29,114 |
+| `gair` | `fp32` | 39.20 | 6.40 | 6.13× | 0.00782 | 0.987 | 0.990079 | 0.982736 | 0.11036 | 0.999843 | 0.863 | 3,085,954 | 503,827 |
+| `geoclip` | `fp32` | 36.20 | 5.92 | 6.11× | 0.01202 | 0.994 | 0.984588 | 0.978166 | 0.17444 | 0.993586 | 0.888 | 36,040 | 5,895 |
+| `geoclosp` | `fp32` | 2.42 | 0.63 | 3.82× | 0.00676 | 0.992 | 0.995190 | 0.987730 | 0.09253 | 0.995633 | 0.917 | 165,493 | 43,291 |
+| `gtloc` | `fp32` | 36.19 | 5.92 | 6.11× | 0.01310 | 0.992 | 0.981878 | 0.972625 | 0.18588 | 0.992523 | 0.879 | 59,108 | 9,671 |
+| `hydroloc` | `fp32` | 4.07 | 0.70 | 5.83× | 0.01501 | 0.996 | 0.978038 | 0.973521 | 0.20927 | 0.994647 | 0.968 | 89,413 | 15,348 |
+| `le-sinr` | `fp32` | 2.33 | 0.42 | 5.53× | 0.01656 | 0.988 | 0.976248 | 0.938357 | 0.20978 | 0.980463 | 0.878 | 270,637 | 48,907 |
+| `mind` | `int8` | 112.49 | 69.46 | 1.62× | — | — | 0.990547 | 0.982701 | 0.13160 | 0.994138 | 0.944 | 5,550,781 | 3,427,410 |
+| `mind-3072` | `int8` | 112.49 | 69.46 | 1.62× | — | — | 0.929408 | 0.908032 | 0.37215 | 0.990210 | 0.907 | 245,775 | 151,758 |
+| `nerf-earth` | `fp32` | 4306.15 | 611.47 | 7.04× | 0.00961 | 0.988 | 0.999163 | 0.998189 | 0.03921 | 0.998411 | 0.952 | 92,727,602 | 13,167,283 |
+| `nerf-earth-hashgrid-depth4` | `fp32` | 7.36 | 1.84 | 4.00× | 0.02430 | 0.997 | 0.928913 | 0.754360 | 0.34666 | 0.980687 | 0.960 | 893,319 | 223,299 |
+| `nerf-earth-smooth-global` | `fp32` | 6.36 | 1.68 | 3.79× | 0.01263 | 0.997 | 0.978565 | 0.948397 | 0.19949 | 0.999203 | 0.978 | 910,091 | 239,887 |
+| `osmgraphclip` | `fp32` | 5.98 | 4.51 | 1.33× | 0.00193 | 0.998 | 0.999666 | 0.999580 | 0.02582 | 0.999893 | 0.986 | 91,208 | 68,710 |
+| `osmgraphclip-a-l10` | `fp32` | 2.04 | 0.73 | 2.81× | 0.00206 | 0.999 | 0.999601 | 0.999493 | 0.02830 | 0.999858 | 0.991 | 152,364 | 54,216 |
+| `osmgraphclip-a-l40` | `fp32` | 5.98 | 4.51 | 1.33× | 0.00152 | 0.999 | 0.999781 | 0.999741 | 0.02095 | 0.999900 | 0.983 | 54,884 | 41,346 |
+| `osmgraphclip-ms-l10` | `fp32` | 2.04 | 0.73 | 2.81× | 0.00276 | 0.999 | 0.999263 | 0.999098 | 0.03834 | 0.999845 | 0.994 | 152,648 | 54,317 |
+| `satclip` | `fp32` | 5.96 | 4.48 | 1.33× | 0.00225 | 0.998 | 0.999468 | 0.999371 | 0.03264 | 0.999843 | 0.984 | 57,580 | 43,324 |
+| `satclip-resnet18-l10` | `fp32` | 2.04 | 0.72 | 2.82× | 0.00323 | 1.000 | 0.998922 | 0.998644 | 0.04620 | 0.999825 | 0.991 | 162,973 | 57,701 |
+| `satclip-resnet18-l40` | `fp32` | 5.96 | 4.48 | 1.33× | 0.00238 | 0.999 | 0.999383 | 0.999260 | 0.03512 | 0.999794 | 0.988 | 58,244 | 43,823 |
+| `satclip-resnet50-l10` | `fp32` | 2.04 | 0.72 | 2.82× | 0.00337 | 1.000 | 0.998823 | 0.998603 | 0.04845 | 0.999763 | 0.992 | 159,827 | 56,587 |
+| `satclip-resnet50-l40` | `fp32` | 5.96 | 4.48 | 1.33× | 0.00230 | 0.999 | 0.999433 | 0.999332 | 0.03365 | 0.999782 | 0.984 | 57,654 | 43,380 |
+| `satclip-vit16-l10` | `fp32` | 2.04 | 0.72 | 2.82× | 0.00287 | 1.000 | 0.999112 | 0.998884 | 0.04200 | 0.999832 | 0.990 | 168,659 | 59,714 |
+| `sinr` | `fp32` | 2.08 | 0.38 | 5.48× | 0.01726 | 0.983 | 0.962434 | 0.899535 | 0.25150 | 0.992443 | 0.844 | 318,039 | 57,997 |
+| `sled` | `fp32` | 54.16 | 8.78 | 6.17× | 0.00668 | 0.992 | 0.996199 | 0.993466 | 0.08426 | 0.997974 | 0.927 | 803,233 | 130,215 |
+| `sled-s2` | `fp32` | 54.16 | 8.78 | 6.17× | 0.00717 | 0.993 | 0.995652 | 0.992403 | 0.08936 | 0.998592 | 0.931 | 966,694 | 156,715 |
+| `taxabind` | `fp32` | 36.20 | 5.92 | 6.11× | 0.01188 | 0.987 | 0.984518 | 0.972261 | 0.16747 | 0.991989 | 0.860 | 585,534 | 95,770 |
+| `terranova` | `fp32` | 193.15 | — | — | — | — | — | — | — | — | — | 1,052,365 | — |
+| `terranova-st` | `fp32` | 589.33 | — | — | — | — | — | — | — | — | — | 4,240,075 | — |
+| `tte` | `fp32` | 13.14 | 7.37 | 1.78× | 0.01980 | 0.993 | 0.967524 | 0.950509 | 0.25255 | 0.991789 | 0.921 | 179,151 | 100,437 |
+
+### Cross-Model Alignment, Information Imbalance, Multi-Scale Local Dimensionality, and Pointwise LID (41 Models, Terrestrial Land, `device='mps'`)
+
+Mean CKA and Mutual $k$-NN columns average pairwise terrestrial alignment against all other *learned* encoders (`35` trained models excluding the 6 analytic baselines). Every point, disk center, and within-disk sample lies strictly on ice-free terrestrial land.
+
+| Model | Domain | Architecture | Land $\Delta(e\to g)$ | Land $\Delta(g\to e)$ | Land Asym | Land CKA (mean) | Land mKNN (mean) | Land LID (med) | Land LID p90/p10 | Global LID L/O* | Land WVF 10/100/1k km | Land Local eRank 10/100/1k km | Const Disk 10km |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `climplicit` | land | Planar lon/lat + H-SIREN | 0.167 | 0.096 | +0.072 | 0.280 | 0.307 | 12.12 | 3.73 | — | 0.003 / 0.097 / 0.463 | 1.7 / 3.0 / 7.0 | 0% |
+| `csp-fmow` | land | Multiscale sin/cos + GELU | 0.003 | 0.005 | -0.002 | 0.279 | 0.546 | 2.11 | 1.66 | — | 0.000 / 0.005 / 0.054 | 1.5 / 1.5 / 1.6 | 0% |
+| `csp-inat` | land | Multiscale sin/cos + ReLU | 0.005 | 0.006 | -0.001 | 0.249 | 0.462 | 2.05 | 2.08 | — | 0.000 / 0.002 / 0.028 | 1.2 / 1.2 / 1.2 | 0% |
+| `gair` | land | Multi-scale RFF + ReLU | 0.500 | 0.470 | +0.031 | 0.129 | 0.089 | 27.72 | 4.07 | — | 0.124 / 0.250 / 0.362 | 4.7 / 12.6 / 12.9 | 0% |
+| `galileo-tiny` | land | 3D XYZ + ViT (EO FM) | 0.008 | 0.007 | +0.001 | 0.487 | 0.522 | 2.75 | 2.99 | — | 0.000 / 0.007 / 0.227 | 1.5 / 1.6 / 2.6 | 0% |
+| `galileo-tiny-dec` | land | 3D XYZ + ViT Decoder (EO FM) | 0.016 | 0.014 | +0.003 | 0.469 | 0.469 | 3.11 | 3.24 | — | 0.000 / 0.009 / 0.265 | 1.4 / 1.5 / 2.5 | 0% |
+| `geoclip` | land | Multi-scale RFF + ReLU | 0.018 | 0.015 | +0.003 | 0.512 | 0.408 | 22.77 | 2.22 | — | 0.152 / 0.360 / 0.647 | 5.8 / 11.9 / 13.1 | 0% |
+| `geoclosp` | land | SH (L=10) + SIREN | 0.015 | 0.009 | +0.006 | 0.280 | 0.455 | 3.19 | 2.82 | — | 0.000 / 0.007 / 0.341 | 1.5 / 1.5 / 2.3 | 0% |
+| `gtloc` | land | Multi-scale RFF + ReLU | 0.023 | 0.018 | +0.006 | 0.467 | 0.435 | 24.90 | 3.61 | — | 0.145 / 0.343 / 0.663 | 6.3 / 11.5 / 12.9 | 0% |
+| `hydroloc` | land | Equal-Earth + ReSIREN | 0.004 | 0.003 | +0.001 | 0.431 | 0.540 | 4.69 | 2.25 | — | 0.000 / 0.031 / 0.505 | 1.8 / 2.1 / 6.6 | 0% |
+| `le-sinr` | land | Sin/Cos + Residual ReLU | 0.005 | 0.006 | -0.001 | 0.529 | 0.552 | 2.59 | 2.48 | — | 0.000 / 0.008 / 0.183 | 1.5 / 1.8 / 3.2 | 0% |
+| `mind` | land | Equal-Earth + ReSIREN | 0.007 | 0.007 | +0.000 | 0.563 | 0.544 | 4.13 | 2.43 | — | 0.001 / 0.042 / 0.302 | 1.9 / 4.4 / 5.3 | 0% |
+| `mind-3072` | land | Equal-Earth + ReSIREN | 0.003 | 0.003 | -0.000 | 0.465 | 0.576 | 16.54 | 3.83 | — | 0.010 / 0.243 / 0.784 | 2.0 / 5.6 / 12.0 | 0% |
+| `mind-head` | land | Equal-Earth + ReSIREN | 0.085 | 0.039 | +0.046 | 0.480 | 0.363 | 5.72 | 2.76 | — | 0.004 / 0.092 / 0.399 | 1.9 / 3.8 / 5.1 | 0% |
+| `nerf` | globe | Analytic NeRF PE | 0.403 | 0.080 | +0.323 | 0.226 | 0.142 | 29.78 | 1.78 | 0.98 | 0.433 / 0.642 / 0.843 | 11.8 / 12.9 / 13.5 | 0% |
+| `nerf-earth` | land | Spherical Hash Grid + SIREN | 0.014 | 0.047 | -0.033 | 0.416 | 0.409 | 6.75 | 3.64 | — | 0.063 / 0.189 / 0.515 | 2.9 / 5.0 / 7.0 | 0% |
+| `nerf-earth-hashgrid-depth4` | land | Spherical Hash Grid + SIREN | 0.004 | 0.004 | -0.001 | 0.448 | 0.541 | 2.45 | 2.19 | — | 0.000 / 0.010 / 0.157 | 1.8 / 3.0 / 2.8 | 0% |
+| `nerf-earth-smooth-global` | land | Spherical Hash Grid + SIREN | 0.004 | 0.004 | -0.001 | 0.449 | 0.556 | 3.12 | 1.99 | — | 0.000 / 0.007 / 0.085 | 2.0 / 4.0 / 4.0 | 0% |
+| `osmgraphclip` | land | SH (L=40) + SIREN | 0.027 | 0.015 | +0.012 | 0.363 | 0.390 | 7.05 | 2.30 | — | 0.001 / 0.056 / 0.416 | 1.8 / 2.6 / 6.7 | 0% |
+| `osmgraphclip-a-l10` | land | SH (L=10) + SIREN | 0.003 | 0.003 | +0.000 | 0.434 | 0.563 | 2.64 | 1.86 | — | 0.000 / 0.004 / 0.254 | 1.9 / 1.9 / 3.1 | 0% |
+| `osmgraphclip-a-l40` | land | SH (L=40) + SIREN | 0.023 | 0.009 | +0.014 | 0.261 | 0.396 | 7.66 | 2.36 | — | 0.001 / 0.045 / 0.574 | 1.8 / 2.2 / 6.5 | 0% |
+| `osmgraphclip-ms-l10` | land | SH (L=10) + SIREN | 0.003 | 0.003 | +0.000 | 0.443 | 0.561 | 2.77 | 2.09 | — | 0.000 / 0.005 / 0.235 | 1.8 / 1.8 / 3.2 | 0% |
+| `rff3072` | globe | Analytic multi-scale RFF | 0.002 | 0.002 | -0.000 | 0.476 | 0.564 | 14.11 | 1.67 | 1.00 | 0.011 / 0.249 / 0.659 | 2.2 / 7.1 / 12.5 | 0% |
+| `satclip` | land | SH (L=40) + SIREN | 0.034 | 0.018 | +0.016 | 0.433 | 0.429 | 6.67 | 2.59 | — | 0.000 / 0.040 / 0.565 | 1.8 / 2.1 / 6.0 | 0% |
+| `satclip-resnet18-l10` | land | SH (L=10) + SIREN | 0.004 | 0.003 | +0.000 | 0.542 | 0.574 | 2.71 | 1.99 | — | 0.000 / 0.005 / 0.245 | 1.7 / 1.7 / 3.0 | 0% |
+| `satclip-resnet18-l40` | land | SH (L=40) + SIREN | 0.032 | 0.015 | +0.018 | 0.429 | 0.428 | 6.68 | 2.60 | — | 0.000 / 0.039 / 0.577 | 1.7 / 2.0 / 5.9 | 0% |
+| `satclip-resnet50-l10` | land | SH (L=10) + SIREN | 0.003 | 0.003 | +0.000 | 0.544 | 0.581 | 2.61 | 1.81 | — | 0.000 / 0.005 / 0.259 | 1.7 / 1.7 / 3.0 | 0% |
+| `satclip-resnet50-l40` | land | SH (L=40) + SIREN | 0.029 | 0.014 | +0.015 | 0.418 | 0.443 | 6.53 | 2.68 | — | 0.000 / 0.037 / 0.587 | 1.8 / 2.0 / 5.9 | 0% |
+| `satclip-vit16-l10` | land | SH (L=10) + SIREN | 0.004 | 0.004 | +0.000 | 0.542 | 0.568 | 2.69 | 1.97 | — | 0.000 / 0.004 / 0.236 | 1.7 / 1.7 / 2.8 | 0% |
+| `sh40` | globe | Analytic SH (L=40) | 0.003 | 0.010 | -0.007 | 0.256 | 0.383 | 12.94 | 3.95 | 1.00 | 0.000 / 0.047 / 0.857 | 1.9 / 2.1 / 7.6 | 0% |
+| `sincos` | globe | Analytic planar sin/cos | 0.002 | 0.002 | -0.000 | 0.289 | 0.545 | 2.06 | 1.65 | 0.98 | 0.000 / 0.000 / 0.016 | 1.9 / 1.9 / 1.8 | 0% |
+| `sinr` | land | Sin/Cos + Residual ReLU | 0.005 | 0.006 | -0.000 | 0.412 | 0.535 | 2.75 | 3.26 | — | 0.000 / 0.014 / 0.216 | 1.4 / 1.6 / 3.1 | 0% |
+| `sled` | land | Multi-scale RFF + ReLU | 0.060 | 0.077 | -0.017 | 0.176 | 0.314 | 7.35 | 3.84 | — | 0.001 / 0.048 / 0.540 | 1.7 / 2.1 / 5.2 | 0% |
+| `sled-s2` | land | Multi-scale RFF + ReLU | 0.055 | 0.082 | -0.027 | 0.187 | 0.319 | 7.97 | 5.21 | — | 0.001 / 0.045 / 0.518 | 1.7 / 2.1 / 5.2 | 0% |
+| `spherical-harmonics` | globe | Analytic SH (L=3) | 0.002 | 0.002 | +0.000 | 0.413 | 0.571 | 2.09 | 1.61 | 0.99 | 0.000 / 0.001 / 0.045 | 1.9 / 1.9 / 2.0 | 0% |
+| `taxabind` | land | Multi-scale RFF + ReLU | 0.045 | 0.053 | -0.008 | 0.408 | 0.321 | 18.83 | 2.42 | — | 0.121 / 0.301 / 0.603 | 6.2 / 10.3 / 11.4 | 0% |
+| `terramind-base` | land | 0.25-deg Tokenized ViT (EO FM) | 0.488 | 0.302 | +0.186 | 0.114 | 0.104 | 6.16 | 2.30 | — | 0.023 / 0.162 / 0.621 | 1.1 / 2.6 / 2.6 | 8.2% |
+| `terranova` | globe | WIRE-UNet + Hash Grid | 0.074 | 0.016 | +0.058 | 0.272 | 0.396 | 13.07 | 2.22 | 1.90 | 0.014 / 0.189 / 0.725 | 2.0 / 4.6 / 9.2 | 0% |
+| `terranova-st` | globe | WIRE-UNet + Hash Grid + ST Cross-Attn | 0.044 | 0.008 | +0.035 | 0.288 | 0.438 | 11.63 | 2.24 | 1.81 | 0.010 / 0.151 / 0.696 | 2.0 / 4.6 / 8.9 | 0% |
+| `tte` | land | Spherical Voronoi + Register Attn | 0.010 | 0.015 | -0.005 | 0.438 | 0.500 | 5.57 | 3.59 | — | 0.001 / 0.046 / 0.582 | 1.6 / 1.9 / 5.7 | 0% |
+| `xyz` | globe | Analytic 3D unit vector | 0.002 | 0.002 | +0.000 | 0.307 | 0.571 | 2.07 | 1.61 | 0.99 | 0.000 / 0.000 / 0.013 | 1.9 / 1.9 / 1.9 | 0% |
+
+*`Global LID L/O*` is populated exclusively for the 8 literal full-globe models.
+
+### Quantized ONNX Alignment & Multi-Scale Shift (31 Presets, Terrestrial Land, `device='cpu'`)
+
+| Precision | Presets | Median Land CKA | Min Land CKA | Median Land mKNN | Min Land mKNN | Median $\Delta(q\to r)$ | Max $\Delta(q\to r)$ | Median $|\Delta\text{LID}|/\text{LID}$ | Median $|\Delta\text{lER}_{10}|/\text{lER}_{10}$ | Max $|\Delta\text{lER}_{10}|/\text{lER}_{10}$ |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `fp16` | 27 | 1.00000 | 1.0000 | 0.9997 | 0.994 | 0.00196 | 0.0020 | 0.02% | 1.19% | **321.9%** |
+| `int8` | 27 | 0.99999 | 0.9999 | 0.9961 | 0.969 | 0.00196 | 0.0020 | 0.11% | 0.03% | 0.6% |
+| `int4` | 29 | 0.99819 | 0.9768 | 0.9453 | 0.675 | 0.00208 | 0.0087 | 0.57% | 0.27% | 2.1% |
 
 ### Key Takeaways
 
-- **Spherical topology defects cleanly separate native-sphere encoders from planar and Equal-Earth models.** With locally adjacent antimeridian baselines, every native spherical architecture sits right at `seam_jump_ratio = 0.99–1.01` (`xyz`, `spherical-harmonics`, `sh40`, `nerf`, `rff3072`, `satclip*`, `osmgraphclip*`, `geoclosp`, `galileo-tiny*`, `sinr`, `le-sinr`, `tte`). Non-periodic degree encodings tear sharply in `csp-inat` (`1667.7×`) and `csp-fmow` (`1034.1×`), while Equal-Earth and planar inputs show persistent seam jumps in `hydroloc` (`74.6×`), `sled` (`49.7×`), `sled-s2` (`45.3×`), `mind` (`39.6×`), `climplicit` (`32.1×`), `mind-head` (`29.5×`), and `mind-3072` (`26.5×`). On `terramind-base`, $0.25^\circ$ discrete tokenization causes `anisotropy_p95 = inf` (rank-1 cell-boundary finite differences), `autograd_ok = False`, and low geodesic locality (`geo_knn_recall = 0.094`). Near the poles, `sincos` (`5.44×`), `sled-s2` (`3.06×`), `sinr` (`2.89×`), `csp-fmow` (`2.84×`), `sled` (`2.80×`), and `climplicit` (`2.62×`) magnify east-west gradients, whereas EO foundation encoders `galileo-tiny` (`0.36×`) and `galileo-tiny-dec` (`0.53×`) attenuate polar sensitivity.
-- **Land-adaptive capacity, derivative fidelity, and ReLU crease density distinguish architectural families.** Analytic baselines stay at `SAI = 0.96–1.01`, whereas land-trained hybrid hash-grid, Voronoi, and EO-FM encoders concentrate sensitivity over land (including Antarctica): `nerf-earth` (`10.45×`), `terranova` (`3.93×`), `terranova-st` (`3.54×`), `tte` (`2.99×`), `nerf-earth-hashgrid-depth4` (`2.05×`), `geoclosp` (`1.73×`), `galileo-tiny` (`1.60×`), and `galileo-tiny-dec` (`1.58×`). On `ad_fd_discrepancy` (`eps = 1, 10` km), $C^\infty$-smooth analytic and SH+SIREN encoders stay near zero (`0.0001–0.0027`), alongside `galileo-tiny` (`0.0008`), `hydroloc` (`0.0011`), `csp-inat` (`0.0049`), `climplicit` (`0.0066`), and `csp-fmow` (`0.0068`); hash-grid and WIRE hybrids jump two orders of magnitude (`nerf-earth-hashgrid-depth4` `0.1334`, `nerf-earth-smooth-global` `0.1609`, `terranova-st` `0.2281`, `terranova` `0.2356`, `nerf-earth` `0.8146`); and high-frequency RFF/NeRF models alias strongly across 1–10 km steps (`gair` `0.5734`, `geoclip` `0.6447`, `gtloc` `0.6671`, `taxabind` `0.6697`, `nerf` `0.9896`). Along 1D geodesic transects, unclipped Hamming ReLU hyperplane crossings span four orders of magnitude across the 10 CPWL encoders: `csp-inat` (`8.4/1k km`), `sinr` (`170.2`), `le-sinr` (`222.9`), `tte` (`578.1`), `sled` (`4,390`), `sled-s2` (`4,941`), `taxabind` (`102,636`), `geoclip` (`118,135`), `gtloc` (`122,674`), and `gair` (`123,235`).
-- **Spectral bandwidth, rank, uniformity, and scale-free geodesic recall expose both rich capacity and collapse.** With `2×` oversampled SHT quadrature, `captured_energy_fraction` reveals that high-frequency RFF/NeRF models place 33–49% of their non-DC energy above $\ell = 48$ (`nerf` `0.51`, `geoclip` `0.55`, `gtloc` `0.64`, `mind-3072` `0.66`, `rff3072` `0.67`), while SH+SIREN $L=10$, `galileo-tiny*`, `sinr`, and `sh40` are fully resolved (`1.00`). Among pretrained models, `mind-3072` (`RankMe = 607.00`, `uniformity = -3.98`, `geo_knn_recall = 0.732`, `H = 0.808`) and `hydroloc` (`RankMe = 230.52`, `uniformity = -3.89`, `geo_knn_recall = 0.770`, `H = 0.707`) combine broad spectral capacity, hyperspherical spread, and strong local neighborhood fidelity alongside analytic `rff3072` (`514.16`, `-3.87`, `0.921`). At the opposite extreme, `terramind-base` (`uniformity = -0.004`, `RankMe = 3.07`, `geo_knn_recall = 0.094`), `csp-fmow` (`-0.01`, `4.50`), `csp-inat` (`-0.02`, `1.53`), and `galileo-tiny-dec` (`-0.12`, `11.08`) exhibit strong directional cone concentration (`far_field_sidelobe_p99 = 0.996–1.000`). Excluding rank-bottleneck float32 noise tails brings `terranova` (`0.69`) and `terranova-st` (`0.79`) back into the flat-tail regime alongside `mind-3072` (`0.89`) and `sh40` (`0.87`).
-- **Quantization drift stays negligible through INT8 and splits sharply by architecture at INT4.** Across 27 `fp16` exports (median `1.83×` compression), drift is virtually lossless (median `cosine_mean = 1.000000`, `rel_l2 = 0.00034`, `kNN@10 = 0.9996`, `CKA >= 0.999996`). Across 27 `int8` exports (median `2.94×`), drift remains small (median `cosine_mean = 0.999978`, `rel_l2 = 0.00592`, `kNN@10 = 0.9955`), with `osmgraphclip-a-l40` tightest (`rel_l2 = 0.00166`) and deep 16-layer `climplicit` (`month=6`, 256-d) loosest (`rel_l2 = 0.02661`, `kNN@10 = 0.951`). At `int4` (`n=29`, median `3.82×`), deep sinusoidal/H-SIREN networks and small hash grids degrade fastest: `climplicit` (`month=6`: `cos_mean = 0.930551`, `cos_p05 = 0.815640`, worst `CKA = 0.934375` and `kNN@10 = 0.543`), `mind-3072` vs. `int8` (`cos_mean = 0.889555`, `cos_p05 = 0.846625`, `rel_l2 = 0.46248`, `kNN@10 = 0.785`), and `nerf-earth-hashgrid-depth4` (`rel_l2 = 0.26332`). By contrast, SH+SIREN checkpoints (`osmgraphclip-a-l40` `rel_l2 = 0.02288`, `kNN@10 = 0.979`; `osmgraphclip-a-l10` `kNN@10 = 0.981`) and `nerf-earth` (`7.04×`, `4,306` to `611.5 MiB`, `cos_mean = 0.999543`, `rel_l2 = 0.02798`, `kNN@10 = 0.960`) stay remarkably resilient. On rate-resolution efficiency, `hydroloc` spends the fewest bits per harmonic DoF (`23,640` FP32; `4,058` INT4) and `geoclip` leads bits per spherical-cap resolved cell (`36,040` FP32; `5,895` INT4), roughly three orders of magnitude leaner than `nerf-earth` (`31.2M` bits/DoF and `92.7M` bits/cell at FP32; `4.44M` and `13.17M` at INT4) and `terranova-st` (`3.25M` bits/DoF and `4.24M` bits/cell at FP32).
+- **Removing open-ocean coordinates eliminates severe out-of-distribution distortion on land-trained encoders.** Because 33 of 35 pretrained encoders were trained on terrestrial land, evaluating on the full sphere (71% ocean) previously suppressed `geo_knn_recall` by 2–3× (`satclip` `0.187 -> 0.455`, `osmgraphclip` `0.186 -> 0.477`, `climplicit` `0.201 -> 0.355`), suppressed `RankMe` by 2–4× (`nerf-earth` `11.9 -> 44.4`, `sinr` `5.1 -> 21.6`, `le-sinr` `10.0 -> 22.3`, `taxabind` `17.6 -> 73.6`), and created an ocean-only non-monotone local-rank artifact on `nerf-earth` (`4.0 -> 3.1 -> 3.3` globally vs. cleanly monotone `2.9 -> 5.0 -> 7.0` strictly on land). Ocean-dependent full-sphere diagnostics (`SAI`, SHT $\ell_{95}$, `Global LID L/O`) are therefore reported exclusively for the 8 literal full-globe models (6 analytic bases + `terranova`, `terranova-st`).
+- **Terrestrial topology defects and intra-land gradient adaptivity separate architectures cleanly without water.** Evaluated strictly on land crossing $\pm 180^\circ$ (Chukotka, `65.1°N–71.5°N`), native spherical encoders remain seamless (`0.98–1.01×`), whereas non-wrapping planar and Equal-Earth projections still tear severely (`csp-inat` `1,846×`, `csp-fmow` `1,138×`, `hydroloc` `114.6×`, `sled` `73.5×`, `sled-s2` `63.7×`, `mind` `28.0×`, `climplicit` `24.2×`). Between Arctic land ($\ge 75^\circ$) and tropical land ($\le 30^\circ$), planar encodings stretch east-west (`sincos` `4.77×`, `sled-s2` `2.42×`, `sled` `2.22×`, `climplicit`/`csp-fmow` `2.09×`), while EO ViTs `galileo-tiny` and `galileo-tiny-dec` attenuate high-Arctic sensitivity to `0.15×`. Within land, `local_lipschitz_p95 / median` reveals strong terrestrial hotspot concentration in `sinr` (`3.91×`), `climplicit` (`3.54×`), `le-sinr` (`3.34×`), `galileo-tiny-dec` (`3.34×`), `sled` (`3.15×`), `nerf-earth-hashgrid-depth4` (`3.14×`), and `tte` (`2.79×`) versus uniform analytic baselines (`1.00–1.09×`), while full-globe `terranova` (`3.84×`) and `terranova-st` (`3.52×`) also concentrate sensitivity on land relative to ocean (`SAI`).
+- **Derivative smoothness, cone collapse, and geodesic spline density on land.** At comparable terrestrial resolution (`half_sill_km` `300–650 km`), $C^\infty$-smooth SH+SIREN (`satclip` `0.0011`, `osmgraphclip-a-l40` `0.0013`) and `hydroloc` (`0.0010`) keep `ad_fd_discrepancy` 200×–700× cleaner than hash-grid/WIRE hybrids (`terranova*` `0.243–0.246`, `nerf-earth` `0.715`) and multi-scale RFFs (`gair` `0.572`, `geoclip` `0.641`, `gtloc` `0.666`, `taxabind` `0.673`, `nerf` `0.992`). Pure-land 2,000 km transects expose a four-order-of-magnitude spread in CPWL ReLU crossings (`csp-inat` `6.1`, `sinr` `166`, `le-sinr` `213`, `tte` `819`, `sled*` `3,113–3,389`, `taxabind` `86,714`, `geoclip` `99,677`, `gair` `103,984`, `gtloc` `106,332` per 1,000 km). Strictly on land, `mind-3072` (`RankMe = 594.2`, `unif = -3.95`, $\alpha = 0.89$, `sidelobe = 0.079`, `recall = 0.793`), `hydroloc` (`150.6`, `-3.69`, `0.813`), `gtloc` (`167.5`, `-3.40`), and `geoclip` (`152.3`, `-3.26`) lead full-rank capacity, whereas `terramind-base` (`unif = -0.005`, `RankMe = 3.37`, `recall = 0.111`), `csp-fmow` (`-0.009`, `3.74`), `csp-inat` (`-0.017`, `1.38`), and `galileo-tiny*` (`-0.10` to `-0.31`) remain cone-collapsed even strictly on land.
+- **Terrestrial Platonic convergence and directional Information Imbalance.** Across all 595 learned terrestrial model pairs, median `Land Linear CKA` is `0.386` (same-family median `0.42`, cross-architecture median `0.37`) and median `Land mKNN@10` is `0.455` (same-family `0.50`, cross-architecture `0.44`), with top cross-architecture/cross-modality pairs reaching `CKA = 0.75–0.80` (`le-sinr` ↔ `mind` `0.795`, `mind` ↔ `satclip-resnet18-l10` `0.791`, `satclip` ↔ `tte` `0.790`, `geoclip` ↔ `mind` `0.780`, `galileo-tiny` ↔ `satclip-resnet18-l10` `0.766`, `le-sinr` ↔ `nerf-earth-smooth-global` `0.754`). Directional terrestrial Information Imbalance cleanly partitions bijective coordinate maps (`xyz`, `satclip-l10`, `mind`, `hydroloc`, `galileo-tiny`: both $\le 0.008$), smooth semantic/periodic aliasers (`nerf` `+0.323`, `terramind-base` `+0.186`, `climplicit` `+0.072`, `terranova` `+0.058`, `mind-head` `+0.046` vs. `mind` `0.000`), rough yet location-injective encoders (`nerf-earth` `-0.033`, `sled-s2` `-0.027`, `sled` `-0.017`), and collapsed/tokenized encoders (`gair` `0.500/0.470`, `terramind-base` `0.488/0.302`).
+- **Within-land Pointwise LID heterogeneity, multi-scale local rank, and FP16 micro-staircasing.** Evaluated strictly on land, pointwise LID separates uniform low-D sheets (`xyz`, `spherical-harmonics`, `csp-fmow`, `satclip-l10`: `LID = 2.1–2.7`, `p90/p10 = 1.61–1.99×`) from strongly heterogeneous terrestrial capacity allocators (`sled-s2` `5.21×`, `gair` `4.07×`, `sled` `3.84×`, `mind-3072` `3.83×`, `climplicit` `3.73×`, `nerf-earth` `3.64×`, `gtloc` `3.61×`, `tte` `3.59×`) and uniformly folded high-D sheets (`nerf` `29.8` at `1.78×`, `geoclip` `22.8` at `2.22×`). Across terrestrial disks (`10 -> 100 -> 1,000 km`), `within_variance_fraction` grows monotonically across all 41 models; `terramind-base` is uniquely flagged by `8.2%` constant 10 km land disks (`local_erank_10km = 1.1`); `nerf-earth` is cleanly monotone on land (`2.9 -> 5.0 -> 7.0`); and high-frequency RFF/PE encoders already fold into `4.7–11.8` dims inside 10 km (`nerf` `11.8`, `gtloc` `6.3`, `taxabind` `6.2`, `geoclip` `5.8`, `gair` `4.7`). On land-only ONNX quantization (`114` rows), weight-only `INT8` (`2.94×` smaller) stays inside the safe zone on every preset (`Land CKA >= 0.9999`, `Land mKNN >= 0.969`, `|ΔlER_10| <= 0.6%`); `INT4` (`3.82×` smaller) keeps 10 km rank smooth (`<= 2.1%` shift) while drifting macro land neighborhoods most on `climplicit` (`mKNN = 0.675`, `kNN@10 = 0.693`) and `sinr` (`0.826`); and **FP16** activation rounding (`ULP ≈ 1.1e-3`) inflates 10 km terrestrial local rank by **`+321.9%` (`1.54 -> 6.48`, `4.2×`) on `csp-fmow`** and **`+260.7%` (`1.21 -> 4.36`, `3.6×`) on `csp-inat`** despite `Land CKA = 1.00000`. On rate-resolution efficiency (`bits_per_resolved_cell`), `geoclip` INT4 (`5.92 MiB`, `139 km`, `5,895 bits/cell`) and `hydroloc` INT4 (`0.70 MiB`, `652 km`, `15,348 bits/cell`) dominate the compact Pareto frontier.
 
 ---
 
@@ -615,10 +780,13 @@ Across the 31 ONNX presets, 27 provide all four precisions (`fp32` reference plu
 - **FINER (CVPR 2024).** Zhen Liu, Hao Zhu, Qi Zhang, Jingde Fu, Weibing Deng, Zhan Ma, Yanwen Guo, and Xun Cao. *FINER: Flexible Spectral-bias Tuning in Implicit NEural Representation by Variable-periodic Activation Functions*. IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), 2024.
 - **FLAIR (CVPR 2026 Findings).** Sukhun Ko, Seokhyun Youn, Dahyeon Kye, Kyle Min, Chanho Eom, and Jihyong Oh. *FLAIR: Frequency- and Locality-Aware Implicit Neural Representations*. CVPR Findings, 2026 (`arXiv:2508.13544`).
 - **Garrido et al. (ICML 2023).** Quentin Garrido, Randall Balestriero, Laurent Najman, and Yann LeCun. *RankMe: Assessing the Downstream Performance of Pretrained Self-Supervised Representations by Their Rank*. International Conference on Machine Learning (ICML), 2023.
+- **Glielmo et al. (PNAS Nexus 2022).** Aldo Glielmo, Claudio Zeni, Bingqing Cheng, Gábor Csányi, and Alessandro Laio. *Ranking the Information Content of Distance Measures*. PNAS Nexus, 1(2), pgac039, 2022.
+- **Huh et al. (ICML 2024).** Minyoung Huh, Brian Cheung, Tongzhou Wang, and Phillip Isola. *The Platonic Representation Hypothesis*. International Conference on Machine Learning (ICML), 2024.
 - **Hyung et al. (NeurIPS 2024).** Junha Hyung, Susung Hong, Sungwon Hwang, Jaeseong Lee, Jaegul Choo, and Jin-Hwa Kim. *Effective Rank Analysis and Regularization for Enhanced 3D Gaussian Splatting*. Advances in Neural Information Processing Systems (NeurIPS), 2024.
 - **Instant-NGP (SIGGRAPH 2022).** Thomas Müller, Alex Evans, Christoph Schied, and Alexander Keller. *Instant Neural Graphics Primitives with a Multiresolution Hash Encoding*. ACM Transactions on Graphics (SIGGRAPH), 2022.
 - **Kim & Fridovich-Keil (NeurIPS 2025).** Namhoon Kim and Sara Fridovich-Keil. *Grids Often Outperform Implicit Neural Representations at Compressing Dense Signals*. Advances in Neural Information Processing Systems (NeurIPS), 2025.
 - **Kornblith et al. (ICML 2019).** Simon Kornblith, Mohammad Norouzi, Honglak Lee, and Geoffrey Hinton. *Similarity of Neural Network Representations Revisited*. International Conference on Machine Learning (ICML), 2019.
+- **Levina & Bickel (NeurIPS 2004).** Elizaveta Levina and Peter J. Bickel. *Maximum Likelihood Estimation of Intrinsic Dimension*. Advances in Neural Information Processing Systems (NeurIPS), 2004.
 - **McGinnis et al. (ICLR 2026).** Julian McGinnis, Suprosanna Shit, Florian A. Hölzl, Paul Friedrich, Paul Büschl, Vasiliki Sideri-Lampretsa, Mark Mühlau, Philippe Cattin, Bjoern Menze, Daniel Rueckert, and Benedikt Wiestler. *Beyond Uniformity: Regularizing Implicit Neural Representations through a Lipschitz Lens*. International Conference on Learning Representations (ICLR), 2026.
 - **McGinnis et al. (ICML 2026).** Julian McGinnis, Florian Hölzl, Suprosanna Shit, Florentin Bieder, Paul Friedrich, Mark Mühlau, Björn Menze, Daniel Rueckert, and Benedikt Wiestler. *Optimizing Rank for High-Fidelity Implicit Neural Representations*. International Conference on Machine Learning (ICML), 2026 (`arXiv:2512.14366`).
 - **Mip-Splatting (CVPR 2024).** Zehao Yu, Anpei Chen, Binbin Huang, Torsten Sattler, and Andreas Geiger. *Mip-Splatting: Alias-free 3D Gaussian Splatting*. IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), 2024.
