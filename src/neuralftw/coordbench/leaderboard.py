@@ -146,9 +146,8 @@ def bench_scores(
                     f'Missing classification metric column {cls_metric!r}.'
                 )
             alt_vals = pd.to_numeric(copied.loc[is_cls, cls_metric], errors='coerce')
-            copied.loc[is_cls, 'metric_value'] = alt_vals.where(
-                alt_vals.notna(), copied.loc[is_cls, 'metric_value']
-            )
+            # Drop rows lacking the selected metric instead of mixing raw accuracy.
+            copied.loc[is_cls, 'metric_value'] = alt_vals
     is_r2 = copied['metric_name'] == 'r2'
     if reg_metric == 'r2':
         copied.loc[is_r2, 'metric_value'] = copied.loc[is_r2, 'metric_value'].clip(
@@ -158,9 +157,7 @@ def bench_scores(
         if reg_metric not in copied.columns:
             raise ValueError(f'Missing regression metric column {reg_metric!r}.')
         alt_reg = pd.to_numeric(copied.loc[is_r2, reg_metric], errors='coerce')
-        copied.loc[is_r2, 'metric_value'] = alt_reg.where(
-            alt_reg.notna(), copied.loc[is_r2, 'metric_value']
-        )
+        copied.loc[is_r2, 'metric_value'] = alt_reg
     copied = copied[np.isfinite(pd.to_numeric(copied['metric_value'], errors='coerce'))]
     scores = copied.groupby(['model_name', 'dataset'], as_index=False).agg(
         score=('metric_value', 'mean')

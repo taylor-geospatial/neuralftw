@@ -2095,8 +2095,12 @@
         for (const r of rows) {
           const isCls = r.task_type === 'classification' || r.metric_name === 'accuracy';
           const isReg = !isCls && (r.task_type === 'regression' || r.metric_name === 'r2');
-          const useAltCls = isCls && clsMetric !== 'accuracy' && r[clsMetric] !== null && r[clsMetric] !== undefined;
-          const useAltReg = isReg && regMetric !== 'r2' && r[regMetric] !== null && r[regMetric] !== undefined;
+          const needAltCls = isCls && clsMetric !== 'accuracy';
+          const needAltReg = isReg && regMetric !== 'r2';
+          if (needAltCls && (r[clsMetric] === null || r[clsMetric] === undefined)) continue;
+          if (needAltReg && (r[regMetric] === null || r[regMetric] === undefined)) continue;
+          const useAltCls = needAltCls;
+          const useAltReg = needAltReg;
           const useAlt = useAltCls || useAltReg;
           const rawVal = useAltCls ? r[clsMetric] : useAltReg ? r[regMetric] : r.metric_value;
           const scoreVal = useAltCls ? r[clsMetric] : useAltReg ? r[regMetric] : r.floored_value;

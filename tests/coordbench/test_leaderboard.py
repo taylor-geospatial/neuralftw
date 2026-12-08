@@ -456,3 +456,54 @@ class TestLeaderboard:
         ranks_nan, metrics_nan = leaderboard(scores_nan)
         assert ranks_nan.loc['mind-3072', 'env (n=2)'] == pytest.approx(1.5)
         assert np.isfinite(metrics_nan['macro']).all()
+
+    def test_missing_alt_metrics_omitted_not_mixed(self) -> None:
+        df = pd.DataFrame(
+            [
+                ('mind-3072', 'dm-glance', 'accuracy', 0.55, 0.45, None, None),
+                ('aef', 'dm-glance', 'accuracy', 0.70, None, None, None),
+                ('mind-3072', 'worldclim-bio1', 'r2', 0.80, None, 0.85, 0.25),
+                ('aef', 'worldclim-bio1', 'r2', 0.65, None, None, None),
+            ],
+            columns=[
+                'model_name',
+                'dataset',
+                'metric_name',
+                'metric_value',
+                'balanced_accuracy',
+                'spearman_r',
+                'nmae',
+            ],
+        )
+
+        # Balanced accuracy omits aef's classification row instead of falling back to raw accuracy
+        bal_scores = bench_scores(df, cls_metric='balanced_accuracy', reg_metric='r2')
+        assert not (
+            (bal_scores['model_name'] == 'aef') & (bal_scores['dataset'] == 'dm-glance')
+        ).any()
+        bal_ranks, bal_metrics = leaderboard(bal_scores)
+        assert np.isnan(bal_metrics.loc['aef', 'land (n=1)'])
+        assert bal_metrics.loc['aef', 'env (n=1)'] == pytest.approx(0.65)
+        assert bal_metrics.loc['mind-3072', 'land (n=1)'] == pytest.approx(0.45)
+        assert bal_ranks.loc['mind-3072', 'land (n=1)'] == 1.0
+
+        # Accuracy includes both models on classification
+        acc_scores = bench_scores(df, cls_metric='accuracy', reg_metric='r2')
+        _, acc_metrics = leaderboard(acc_scores)
+        assert acc_metrics.loc['aef', 'land (n=1)'] == pytest.approx(0.70)
+
+        # Alternate regression metrics omit aef's regression row instead of mixing r2 into nmae/spearman
+        nmae_scores = bench_scores(df, cls_metric='accuracy', reg_metric='nmae')
+        assert not (
+            (nmae_scores['model_name'] == 'aef')
+            & (nmae_scores['dataset'] == 'worldclim-bio1')
+        ).any()
+        _, nmae_metrics = leaderboard(nmae_scores)
+        assert np.isnan(nmae_metrics.loc['aef', 'env (n=1)'])
+        assert nmae_metrics.loc['mind-3072', 'env (n=1)'] == pytest.approx(0.25)
+
+        sp_scores = bench_scores(df, cls_metric='accuracy', reg_metric='spearman_r')
+        assert not (
+            (sp_scores['model_name'] == 'aef')
+            & (sp_scores['dataset'] == 'worldclim-bio1')
+        ).any()
